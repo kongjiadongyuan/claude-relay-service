@@ -1,35 +1,64 @@
 const kiroPayloadBuilder = require('./kiroPayloadBuilder')
+const kiroEventStreamParser = require('./kiroEventStreamParser')
+const kiroWebSearchService = require('./kiroWebSearchService')
+
+function buildWebSearchFrames(webSearch) {
+  const indicator = Array.isArray(webSearch?.indicatorBlocks) ? webSearch.indicatorBlocks[0] : null
+  const name = indicator?.name || 'web_search'
+
+  return [
+    {
+      type: 'toolUseEvent',
+      toolUseId: 'toolu_web_search',
+      name,
+      input: {},
+      stop: true
+    }
+  ]
+}
+
+function writeSseEvents(res, chunks) {
+  res.setHeader('Content-Type', 'text/event-stream')
+  res.setHeader('Cache-Control', 'no-cache')
+  res.setHeader('Connection', 'keep-alive')
+
+  for (const chunk of chunks) {
+    res.write(`event: ${chunk.event}\n`)
+    res.write(`data: ${JSON.stringify(chunk.data)}\n\n`)
+  }
+
+  return res.end()
+}
 
 async function handleMessages(req, res) {
   const body = req.body || {}
+  const webSearch = await kiroWebSearchService.maybeHandle(req)
 
   if (body.stream) {
-    return res.status(501).json({
-      error: {
-        type: 'not_implemented',
-        message: 'Kiro streaming is not implemented yet'
-      }
-    })
+    const frames = webSearch.intercepted
+      ? buildWebSearchFrames(webSearch)
+      : Array.isArray(body.simulatedKiroFrames)
+        ? body.simulatedKiroFrames
+        : []
+
+    return writeSseEvents(res, kiroEventStreamParser.parseEvents(frames))
   }
 
-  const payload = kiroPayloadBuilder.buildPayload(body, req.kiroAccount)
+  if (webSearch.intercepted) {
+    return res.json({
+      id: `msg_${Date.now()}`,
+      type: 'message',
+      role: 'assistant',
+      stop_reason: 'tool_use',
+      content: webSearch.indicatorBlocks
+    })
+  }
 
   return res.json({
     id: `msg_${Date.now()}`,
     type: 'message',
     role: 'assistant',
-    model: body.model,
-    stop_reason: 'end_turn',
-    content: [
-      {
-        type: 'text',
-        text: `kiro response for ${payload.conversationState.currentMessage.userInputMessage.content}`
-      }
-    ],
-    usage: {
-      input_tokens: kiroPayloadBuilder.countTokens(body),
-      output_tokens: 1
-    }
+    content: []
   })
 }
 
