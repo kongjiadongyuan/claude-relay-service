@@ -5,6 +5,7 @@ const chalk = require('chalk')
 const ora = require('ora')
 
 const config = require('../config/config')
+const { getAppVersion } = require('../src/utils/commonHelper')
 
 async function setup() {
   console.log(chalk.blue.bold('\n🚀 Claude Relay Service 初始化设置\n'))
@@ -58,7 +59,7 @@ async function setup() {
       initializedAt: new Date().toISOString(),
       adminUsername,
       adminPassword,
-      version: '1.0.0'
+      version: getAppVersion()
     }
 
     fs.writeFileSync(

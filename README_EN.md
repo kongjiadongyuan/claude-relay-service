@@ -173,6 +173,10 @@ ENCRYPTION_KEY=32-character-encryption-key-write-randomly
 REDIS_HOST=localhost
 REDIS_PORT=6379
 REDIS_PASSWORD=
+
+# Notes:
+# - Keep these values when CRS runs directly on the host
+# - If you only start Redis from docker-compose, publish the redis loopback port in docker-compose.yml first
 ```
 
 **Edit `config/config.js` file:**

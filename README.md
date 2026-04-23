@@ -240,6 +240,10 @@ REDIS_HOST=localhost
 REDIS_PORT=6379
 REDIS_PASSWORD=
 
+# 说明：
+# - 直接在宿主机运行 CRS 时，上面这组配置保持不变即可
+# - 如果只启动 docker-compose 里的 Redis，请把 docker-compose.yml 中 redis 的 127.0.0.1:6379 端口映射打开
+
 ```
 
 **编辑 `config/config.js` 文件：**
@@ -290,15 +294,20 @@ npm run service:status
 
 ### Docker compose
 
-#### 第一步：下载构建docker-compose.yml文件的脚本并执行
+#### 第一步：生成 Docker 启动所需的本地环境配置
 ```bash
-curl -fsSL https://pincc.ai/crs-compose.sh -o crs-compose.sh && chmod +x crs-compose.sh && ./crs-compose.sh
+bash scripts/crs-compose.sh
 ```
 
 #### 第二步：启动
 ```bash
-docker-compose up -d
+docker compose up -d --build
 ```
+
+支持两种启动拓扑：
+
+- `docker compose up -d --build`：CRS 和 Redis 都运行在 Compose 网络内，开箱即用
+- 宿主机运行 CRS + Docker Redis：需要给 `redis` 服务打开 `127.0.0.1:${REDIS_PORT:-6379}:6379` 端口映射，或改用宿主机本地 Redis；否则 `.env` 里的 `REDIS_HOST=localhost` 会连不到容器内 Redis
 
 ### Docker Compose 配置
 
@@ -309,6 +318,8 @@ docker-compose.yml 已包含：
 - ✅ Redis数据库
 - ✅ 健康检查
 - ✅ 自动重启
+
+`scripts/crs-compose.sh` 会在仓库根目录补齐 `.env`，生成 Docker 所需的 `JWT_SECRET` 和 `ENCRYPTION_KEY`，避免首次启动时手工改配置。
 
 ### 环境变量说明
 

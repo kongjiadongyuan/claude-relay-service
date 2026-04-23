@@ -1,7 +1,7 @@
 # Claude Relay Service Makefile
 # 功能完整的 AI API 中转服务，支持 Claude 和 Gemini 双平台
 
-.PHONY: help install setup dev start test lint clean docker-up docker-down service-start service-stop service-status logs cli-admin cli-keys cli-accounts cli-status ci-release-trigger
+.PHONY: help install setup dev start test lint clean docker-init docker-up docker-down service-start service-stop service-status logs cli-admin cli-keys cli-accounts cli-status ci-release-trigger
 
 # 默认目标：显示帮助信息
 help:
@@ -18,6 +18,12 @@ help:
 	@echo "  🎨 前端构建："
 	@echo "    build-web      - 构建 Web 管理界面"
 	@echo "    build-all      - 构建完整项目（后端+前端）"
+	@echo ""
+	@echo "  🐳 Docker："
+	@echo "    docker-init    - 生成 Docker 启动所需的本地环境配置"
+	@echo "    docker-up      - 启动 Docker 服务"
+	@echo "    docker-down    - 停止 Docker 服务"
+	@echo "    docker-logs    - 查看 Docker 服务日志"
 	@echo ""
 	@echo "  🚀 开发和运行："
 	@echo "    dev            - 开发模式运行（热重载）"
@@ -100,21 +106,25 @@ lint:
 	npm run lint
 
 # Docker 部署
+docker-init:
+	@echo "🧰 生成 Docker 启动所需的本地环境配置..."
+	bash scripts/crs-compose.sh
+
 docker-up:
 	@echo "🐳 启动 Docker 服务..."
-	docker-compose up -d
+	docker compose up -d
 
 docker-up-full:
 	@echo "🐳 启动 Docker 服务（包含监控）..."
-	docker-compose --profile monitoring up -d
+	docker compose --profile monitoring up -d
 
 docker-down:
 	@echo "🛑 停止 Docker 服务..."
-	docker-compose down
+	docker compose down
 
 docker-logs:
 	@echo "📋 查看 Docker 服务日志..."
-	docker-compose logs -f
+	docker compose logs -f
 
 # 服务管理
 service-start:

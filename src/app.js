@@ -416,8 +416,16 @@ class Application {
             }
           }
 
+          const components = {
+            redis: redisHealth,
+            logger: loggerHealth
+          }
+          const isHealthy = Object.values(components).every(
+            (component) => component && component.status === 'healthy'
+          )
+
           const health = {
-            status: 'healthy',
+            status: isHealthy ? 'healthy' : 'unhealthy',
             service: 'claude-relay-service',
             version,
             timestamp: new Date().toISOString(),
@@ -427,15 +435,12 @@ class Application {
               total: `${Math.round(memory.heapTotal / 1024 / 1024)}MB`,
               external: `${Math.round(memory.external / 1024 / 1024)}MB`
             },
-            components: {
-              redis: redisHealth,
-              logger: loggerHealth
-            },
+            components,
             stats: logger.getStats()
           }
 
           timer.end('completed')
-          res.json(health)
+          res.status(isHealthy ? 200 : 503).json(health)
         } catch (error) {
           logger.error('❌ Health check failed:', { error: error.message, stack: error.stack })
           res.status(503).json({

@@ -9,6 +9,7 @@ const unifiedClaudeScheduler = require('../services/scheduler/unifiedClaudeSched
 const apiKeyService = require('../services/apiKeyService')
 const { authenticateApiKey } = require('../middleware/auth')
 const logger = require('../utils/logger')
+const { getAppVersion } = require('../utils/commonHelper')
 const { getEffectiveModel, parseVendorPrefixedModel } = require('../utils/modelHelper')
 const sessionHelper = require('../utils/sessionHelper')
 const { updateRateLimitCounters } = require('../utils/rateLimitHelper')
@@ -1606,7 +1607,7 @@ router.get('/health', async (req, res) => {
     res.status(healthStatus.healthy ? 200 : 503).json({
       status: healthStatus.healthy ? 'healthy' : 'unhealthy',
       service: 'claude-relay-service',
-      version: '1.0.0',
+      version: getAppVersion(),
       ...healthStatus
     })
   } catch (error) {
