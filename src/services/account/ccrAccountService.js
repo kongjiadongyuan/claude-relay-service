@@ -4,6 +4,7 @@ const redis = require('../../models/redis')
 const logger = require('../../utils/logger')
 const { createEncryptor } = require('../../utils/commonHelper')
 const upstreamErrorHelper = require('../../utils/upstreamErrorHelper')
+const { setDetachedInterval } = require('../../utils/timerHelper')
 
 class CcrAccountService {
   constructor() {
@@ -15,7 +16,7 @@ class CcrAccountService {
     this._encryptor = createEncryptor('ccr-account-salt')
 
     // 🧹 定期清理缓存（每10分钟）
-    setInterval(
+    setDetachedInterval(
       () => {
         this._encryptor.clearCache()
         logger.info('🧹 CCR account decrypt cache cleanup completed', this._encryptor.getStats())

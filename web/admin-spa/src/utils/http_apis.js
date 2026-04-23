@@ -211,6 +211,19 @@ export const exchangeDroidCodeApi = (data) =>
 export const getDroidAccountByIdApi = (id) =>
   request({ url: `/admin/droid-accounts/${id}`, method: 'GET' })
 
+// Kiro 账户
+export const getKiroAccountsApi = () => request({ url: '/admin/kiro-accounts', method: 'GET' })
+export const createKiroLoginSessionApi = (data) =>
+  request({ url: '/admin/kiro-accounts/login-sessions', method: 'POST', data })
+export const getKiroLoginSessionStatusApi = (sessionId) =>
+  request({ url: `/admin/kiro-accounts/login-sessions/${sessionId}`, method: 'GET' })
+export const importKiroCredentialsApi = (data) =>
+  request({ url: '/admin/kiro-accounts/import', method: 'POST', data })
+export const getKiroAccountQuotaApi = (id) =>
+  request({ url: `/admin/kiro-accounts/${id}/quota`, method: 'GET' })
+export const getKiroAccountAuditEventsApi = (id, params) =>
+  request({ url: `/admin/kiro-accounts/${id}/audit-events`, method: 'GET', params })
+
 // CCR 账户
 export const getCcrAccountsApi = () => request({ url: '/admin/ccr-accounts', method: 'GET' })
 export const createCcrAccountApi = (data) =>

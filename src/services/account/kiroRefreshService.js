@@ -35,7 +35,7 @@ async function runRefreshSweep({ now = Date.now() } = {}) {
     const accounts = await kiroAccountService.reconcileAllAccountStates({ now })
 
     for (const account of accounts) {
-      if (!account.isActive || !['active', 'created'].includes(account.status)) {
+      if (!account.isActive || !['active', 'created', 'temp_error'].includes(account.status)) {
         continue
       }
 

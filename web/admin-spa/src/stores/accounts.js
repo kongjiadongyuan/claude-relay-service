@@ -15,7 +15,8 @@ const PLATFORM_CONFIG = {
     endpoint: 'openai-responses-accounts',
     stateKey: 'openaiResponsesAccounts'
   },
-  droid: { endpoint: 'droid-accounts', stateKey: 'droidAccounts' }
+  droid: { endpoint: 'droid-accounts', stateKey: 'droidAccounts' },
+  kiro: { endpoint: 'kiro-accounts', stateKey: 'kiroAccounts' }
 }
 
 export const useAccountsStore = defineStore('accounts', () => {
@@ -27,6 +28,7 @@ export const useAccountsStore = defineStore('accounts', () => {
   const azureOpenaiAccounts = ref([])
   const openaiResponsesAccounts = ref([])
   const droidAccounts = ref([])
+  const kiroAccounts = ref([])
   const loading = ref(false)
   const error = ref(null)
   const sortBy = ref('')
@@ -41,7 +43,8 @@ export const useAccountsStore = defineStore('accounts', () => {
     openaiAccounts,
     azureOpenaiAccounts,
     openaiResponsesAccounts,
-    droidAccounts
+    droidAccounts,
+    kiroAccounts
   }
 
   // 通用获取账户
@@ -75,6 +78,7 @@ export const useAccountsStore = defineStore('accounts', () => {
   const fetchOpenAIResponsesAccounts = () =>
     fetchAccounts(httpApis.getOpenAIResponsesAccountsApi, openaiResponsesAccounts)
   const fetchDroidAccounts = () => fetchAccounts(httpApis.getDroidAccountsApi, droidAccounts)
+  const fetchKiroAccounts = () => fetchAccounts(httpApis.getKiroAccountsApi, kiroAccounts)
 
   const fetchAllAccounts = async () => {
     loading.value = true
@@ -86,7 +90,8 @@ export const useAccountsStore = defineStore('accounts', () => {
       fetchOpenAIAccounts(),
       fetchAzureOpenAIAccounts(),
       fetchOpenAIResponsesAccounts(),
-      fetchDroidAccounts()
+      fetchDroidAccounts(),
+      fetchKiroAccounts()
     ])
     loading.value = false
   }
@@ -110,6 +115,8 @@ export const useAccountsStore = defineStore('accounts', () => {
     mutateAccount(httpApis.createOpenAIResponsesAccountApi, fetchOpenAIResponsesAccounts, data)
   const createGeminiApiAccount = (data) =>
     mutateAccount(httpApis.createGeminiApiAccountApi, fetchGeminiAccounts, data)
+  const importKiroCredentials = (data) =>
+    mutateAccount(httpApis.importKiroCredentialsApi, fetchKiroAccounts, data)
 
   // 更新账户
   const updateClaudeAccount = (id, data) =>
@@ -164,7 +171,8 @@ export const useAccountsStore = defineStore('accounts', () => {
         openai: fetchOpenAIAccounts,
         azure_openai: fetchAzureOpenAIAccounts,
         'openai-responses': fetchOpenAIResponsesAccounts,
-        droid: fetchDroidAccounts
+        droid: fetchDroidAccounts,
+        kiro: fetchKiroAccounts
       }
       await fetchMap[platform]()
     } else {
@@ -253,6 +261,26 @@ export const useAccountsStore = defineStore('accounts', () => {
 
   const exchangeDroidCode = (data) => httpApis.exchangeDroidCodeApi(data)
 
+  const createKiroLoginSession = async (payload) => {
+    const res = await httpApis.createKiroLoginSessionApi(payload)
+    if (!res.success) {
+      const message = res.message || res.error || '创建 Kiro 登录会话失败'
+      error.value = message
+      throw new Error(message)
+    }
+    return res.data
+  }
+
+  const getKiroLoginSessionStatus = async (sessionId) => {
+    const res = await httpApis.getKiroLoginSessionStatusApi(sessionId)
+    if (!res.success) {
+      const message = res.message || res.error || '获取 Kiro 登录会话状态失败'
+      error.value = message
+      throw new Error(message)
+    }
+    return res.data
+  }
+
   const sortAccounts = (field) => {
     if (sortBy.value === field) {
       sortOrder.value = sortOrder.value === 'asc' ? 'desc' : 'asc'
@@ -271,6 +299,7 @@ export const useAccountsStore = defineStore('accounts', () => {
     azureOpenaiAccounts.value = []
     openaiResponsesAccounts.value = []
     droidAccounts.value = []
+    kiroAccounts.value = []
     loading.value = false
     error.value = null
     sortBy.value = ''
@@ -286,6 +315,7 @@ export const useAccountsStore = defineStore('accounts', () => {
     azureOpenaiAccounts,
     openaiResponsesAccounts,
     droidAccounts,
+    kiroAccounts,
     loading,
     error,
     sortBy,
@@ -298,6 +328,7 @@ export const useAccountsStore = defineStore('accounts', () => {
     fetchAzureOpenAIAccounts,
     fetchOpenAIResponsesAccounts,
     fetchDroidAccounts,
+    fetchKiroAccounts,
     fetchAllAccounts,
     createClaudeAccount,
     createClaudeConsoleAccount,
@@ -309,6 +340,7 @@ export const useAccountsStore = defineStore('accounts', () => {
     createAzureOpenAIAccount,
     createOpenAIResponsesAccount,
     createGeminiApiAccount,
+    importKiroCredentials,
     updateClaudeAccount,
     updateClaudeConsoleAccount,
     updateBedrockAccount,
@@ -332,6 +364,8 @@ export const useAccountsStore = defineStore('accounts', () => {
     exchangeOpenAICode,
     generateDroidAuthUrl,
     exchangeDroidCode,
+    createKiroLoginSession,
+    getKiroLoginSessionStatus,
     sortAccounts,
     reset
   }

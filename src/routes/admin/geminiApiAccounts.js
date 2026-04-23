@@ -37,7 +37,9 @@ router.get('/gemini-api-accounts', authenticateAdmin, async (req, res) => {
     const [allApiKeys, allGroupInfosMap, dailyCostMap] = await Promise.all([
       apiKeyService.getAllApiKeysLite(),
       accountGroupService.batchGetAccountGroupsByIndex(accountIds, 'gemini'),
-      redis.batchGetAccountDailyCost(accountIds),
+      redis.batchGetAccountDailyCost(
+        accountIds.map((accountId) => ({ accountId, accountType: 'gemini-api' }))
+      ),
       // 批量清除限流状态
       Promise.all(accountIds.map((id) => geminiApiAccountService.checkAndClearRateLimit(id)))
     ])
@@ -55,48 +57,13 @@ router.get('/gemini-api-accounts', authenticateAdmin, async (req, res) => {
     }
 
     // 批量获取使用统计
-    const client = redis.getClientSafe()
-    const today = redis.getDateStringInTimezone()
-    const tzDate = redis.getDateInTimezone()
-    const currentMonth = `${tzDate.getUTCFullYear()}-${String(tzDate.getUTCMonth() + 1).padStart(2, '0')}`
-
-    const statsPipeline = client.pipeline()
-    for (const accountId of accountIds) {
-      statsPipeline.hgetall(`account_usage:${accountId}`)
-      statsPipeline.hgetall(`account_usage:daily:${accountId}:${today}`)
-      statsPipeline.hgetall(`account_usage:monthly:${accountId}:${currentMonth}`)
-    }
-    const statsResults = await statsPipeline.exec()
-
-    // 处理统计数据
-    const allUsageStatsMap = new Map()
-    for (let i = 0; i < accountIds.length; i++) {
-      const accountId = accountIds[i]
-      const [errTotal, total] = statsResults[i * 3]
-      const [errDaily, daily] = statsResults[i * 3 + 1]
-      const [errMonthly, monthly] = statsResults[i * 3 + 2]
-
-      const parseUsage = (data) => ({
-        requests: parseInt(data?.totalRequests || data?.requests) || 0,
-        tokens: parseInt(data?.totalTokens || data?.tokens) || 0,
-        inputTokens: parseInt(data?.totalInputTokens || data?.inputTokens) || 0,
-        outputTokens: parseInt(data?.totalOutputTokens || data?.outputTokens) || 0,
-        cacheCreateTokens: parseInt(data?.totalCacheCreateTokens || data?.cacheCreateTokens) || 0,
-        cacheReadTokens: parseInt(data?.totalCacheReadTokens || data?.cacheReadTokens) || 0,
-        allTokens:
-          parseInt(data?.totalAllTokens || data?.allTokens) ||
-          (parseInt(data?.totalInputTokens || data?.inputTokens) || 0) +
-            (parseInt(data?.totalOutputTokens || data?.outputTokens) || 0) +
-            (parseInt(data?.totalCacheCreateTokens || data?.cacheCreateTokens) || 0) +
-            (parseInt(data?.totalCacheReadTokens || data?.cacheReadTokens) || 0)
-      })
-
-      allUsageStatsMap.set(accountId, {
-        total: errTotal ? {} : parseUsage(total),
-        daily: errDaily ? {} : parseUsage(daily),
-        monthly: errMonthly ? {} : parseUsage(monthly)
-      })
-    }
+    const usageStatsEntries = await Promise.all(
+      accountIds.map(async (accountId) => [
+        accountId,
+        await redis.getAccountUsageStats(accountId, 'gemini-api')
+      ])
+    )
+    const allUsageStatsMap = new Map(usageStatsEntries)
 
     // 处理账户数据
     const accountsWithStats = accounts.map((account) => {

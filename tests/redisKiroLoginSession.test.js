@@ -209,7 +209,11 @@ describe('redis Kiro login-session helpers', () => {
   })
 
   test('adds sessions to the index and removes them on delete', async () => {
-    await redis.setKiroLoginSession('sess_indexed', { sessionId: 'sess_indexed', status: 'pending' }, 900)
+    await redis.setKiroLoginSession(
+      'sess_indexed',
+      { sessionId: 'sess_indexed', status: 'pending' },
+      900
+    )
 
     await expect(redis.listKiroLoginSessionIds()).resolves.toEqual(['sess_indexed'])
 
@@ -238,7 +242,11 @@ describe('redis Kiro login-session helpers', () => {
   })
 
   test('preserves the current ttl when updating an existing session without an explicit ttl override', async () => {
-    await redis.setKiroLoginSession('sess_ttl_keep', { sessionId: 'sess_ttl_keep', status: 'pending' }, 321)
+    await redis.setKiroLoginSession(
+      'sess_ttl_keep',
+      { sessionId: 'sess_ttl_keep', status: 'pending' },
+      321
+    )
 
     await expect(
       redis.updateKiroLoginSession('sess_ttl_keep', {
@@ -253,7 +261,11 @@ describe('redis Kiro login-session helpers', () => {
   })
 
   test('falls back to a 900 second ttl when redis reports no positive ttl during update', async () => {
-    await redis.setKiroLoginSession('sess_ttl_fallback', { sessionId: 'sess_ttl_fallback', status: 'pending' }, 123)
+    await redis.setKiroLoginSession(
+      'sess_ttl_fallback',
+      { sessionId: 'sess_ttl_fallback', status: 'pending' },
+      123
+    )
     fakeRedis.ttls.delete(sessionKey('sess_ttl_fallback'))
 
     await expect(

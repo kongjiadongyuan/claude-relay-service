@@ -1,3 +1,13 @@
+const request = require('supertest')
+
+function createMockMiddleware() {
+  return jest.fn((_req, _res, next) => {
+    if (typeof next === 'function') {
+      next()
+    }
+  })
+}
+
 function createApiRouteHarness() {
   const mockRouter = {
     use: jest.fn(),
@@ -97,25 +107,20 @@ function createApiRouteHarness() {
 }
 
 async function createAppKiroMountHarness() {
-  const mockApp = {
-    use: jest.fn(),
-    get: jest.fn(),
-    set: jest.fn()
-  }
-  const mockApiRoutes = jest.fn((_req, _res, next) => {
-    if (typeof next === 'function') {
-      next()
-    }
+  jest.unmock('express')
+
+  const mockApiRoutes = jest.fn((req, res) => {
+    res.status(204).json({
+      vendor: req._anthropicVendor || null
+    })
   })
 
   let Application
-  jest.isolateModules(() => {
-    const expressFn = () => mockApp
-    expressFn.Router = () => ({})
-    expressFn.json = () => (_req, _res, next) => next()
-    expressFn.urlencoded = () => (_req, _res, next) => next()
+  const mockKiroAccountsRoutes = createMockMiddleware()
+  mockKiroAccountsRoutes.handleOAuthCallback = createMockMiddleware()
 
-    jest.doMock('express', () => expressFn)
+  jest.isolateModules(() => {
+    jest.unmock('express')
     jest.doMock('cors', () => () => (_req, _res, next) => next())
     jest.doMock('helmet', () => () => (_req, _res, next) => next())
     jest.doMock('compression', () => {
@@ -209,19 +214,20 @@ async function createAppKiroMountHarness() {
     }))
 
     jest.doMock('../src/routes/api', () => mockApiRoutes)
-    jest.doMock('../src/routes/unified', () => ({}))
-    jest.doMock('../src/routes/admin', () => ({}))
-    jest.doMock('../src/routes/web', () => ({}))
-    jest.doMock('../src/routes/apiStats', () => ({}))
-    jest.doMock('../src/routes/geminiRoutes', () => ({}))
-    jest.doMock('../src/routes/openaiGeminiRoutes', () => ({}))
-    jest.doMock('../src/routes/standardGeminiRoutes', () => ({}))
-    jest.doMock('../src/routes/openaiClaudeRoutes', () => ({}))
-    jest.doMock('../src/routes/openaiRoutes', () => ({}))
-    jest.doMock('../src/routes/droidRoutes', () => ({}))
-    jest.doMock('../src/routes/userRoutes', () => ({}))
-    jest.doMock('../src/routes/azureOpenaiRoutes', () => ({}))
-    jest.doMock('../src/routes/webhook', () => ({}))
+    jest.doMock('../src/routes/unified', () => createMockMiddleware())
+    jest.doMock('../src/routes/admin', () => createMockMiddleware())
+    jest.doMock('../src/routes/admin/kiroAccounts', () => mockKiroAccountsRoutes)
+    jest.doMock('../src/routes/web', () => createMockMiddleware())
+    jest.doMock('../src/routes/apiStats', () => createMockMiddleware())
+    jest.doMock('../src/routes/geminiRoutes', () => createMockMiddleware())
+    jest.doMock('../src/routes/openaiGeminiRoutes', () => createMockMiddleware())
+    jest.doMock('../src/routes/standardGeminiRoutes', () => createMockMiddleware())
+    jest.doMock('../src/routes/openaiClaudeRoutes', () => createMockMiddleware())
+    jest.doMock('../src/routes/openaiRoutes', () => createMockMiddleware())
+    jest.doMock('../src/routes/droidRoutes', () => createMockMiddleware())
+    jest.doMock('../src/routes/userRoutes', () => createMockMiddleware())
+    jest.doMock('../src/routes/azureOpenaiRoutes', () => createMockMiddleware())
+    jest.doMock('../src/routes/webhook', () => createMockMiddleware())
 
     Application = require('../src/app')
   })
@@ -234,7 +240,7 @@ async function createAppKiroMountHarness() {
   await app.initialize()
 
   return {
-    mockApp,
+    app,
     mockApiRoutes
   }
 }
@@ -247,8 +253,8 @@ describe('kiro route registration', () => {
 
   test('mounts the kiro admin router at /kiro-accounts with authenticateAdmin middleware', () => {
     const mockRouter = { use: jest.fn() }
-    const mockSubRouter = {}
-    const mockKiroAccountsRoutes = {}
+    const mockSubRouter = createMockMiddleware()
+    const mockKiroAccountsRoutes = createMockMiddleware()
     const mockAuthenticateAdmin = jest.fn()
 
     jest.isolateModules(() => {
@@ -310,17 +316,9 @@ describe('kiro route registration', () => {
   })
 
   test('injects kiro vendor before api router handles /kiro/api requests', async () => {
-    const { mockApp, mockApiRoutes } = await createAppKiroMountHarness()
-    const kiroMountCall = mockApp.use.mock.calls.find((call) => call[0] === '/kiro/api')
+    const { app, mockApiRoutes } = await createAppKiroMountHarness()
 
-    expect(kiroMountCall).toBeTruthy()
-    expect(kiroMountCall[2]).toBe(mockApiRoutes)
-
-    const injectKiroVendor = kiroMountCall[1]
-    const req = { method: 'GET', path: '/v1/models' }
-    const res = {}
-
-    injectKiroVendor(req, res, () => mockApiRoutes(req, res))
+    await request(app.app).get('/kiro/api/v1/models').expect(204)
 
     expect(mockApiRoutes).toHaveBeenCalledTimes(1)
     expect(mockApiRoutes.mock.calls[0][0]._anthropicVendor).toBe('kiro')

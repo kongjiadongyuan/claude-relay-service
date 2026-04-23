@@ -30,7 +30,8 @@ class AccountBalanceService {
       'azure_openai',
       'bedrock',
       'droid',
-      'ccr'
+      'ccr',
+      'kiro'
     ]
   }
 
@@ -218,7 +219,8 @@ class AccountBalanceService {
       azure_openai: require('./azureOpenaiAccountService'),
       bedrock: require('./bedrockAccountService'),
       droid: require('./droidAccountService'),
-      ccr: require('./ccrAccountService')
+      ccr: require('./ccrAccountService'),
+      kiro: require('./kiroAccountService')
     }
 
     const service = serviceMap[platform]
@@ -252,7 +254,8 @@ class AccountBalanceService {
       azure_openai: require('./azureOpenaiAccountService'),
       bedrock: require('./bedrockAccountService'),
       droid: require('./droidAccountService'),
-      ccr: require('./ccrAccountService')
+      ccr: require('./ccrAccountService'),
+      kiro: require('./kiroAccountService')
     }
 
     const service = serviceMap[platform]
@@ -268,6 +271,10 @@ class AccountBalanceService {
 
     if (platform === 'openai-responses') {
       return await service.getAllAccounts(true)
+    }
+
+    if (platform === 'kiro' && typeof service.getAllBalanceSourceAccounts === 'function') {
+      return await service.getAllBalanceSourceAccounts()
     }
 
     if (typeof service.getAllAccounts !== 'function') {

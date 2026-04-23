@@ -150,7 +150,9 @@ router.get('/droid-accounts', authenticateAdmin, async (req, res) => {
     const [allApiKeys, allGroupInfosMap, dailyCostMap] = await Promise.all([
       apiKeyService.getAllApiKeysLite(),
       accountGroupService.batchGetAccountGroupsByIndex(accountIds, 'droid'),
-      redis.batchGetAccountDailyCost(accountIds)
+      redis.batchGetAccountDailyCost(
+        accountIds.map((accountId) => ({ accountId, accountType: 'droid' }))
+      )
     ])
 
     // 构建绑定数映射（droid 需要展开 group 绑定）
@@ -182,73 +184,13 @@ router.get('/droid-accounts', authenticateAdmin, async (req, res) => {
     }
 
     // 批量获取使用统计
-    const client = redis.getClientSafe()
-    const today = redis.getDateStringInTimezone()
-    const tzDate = redis.getDateInTimezone()
-    const currentMonth = `${tzDate.getUTCFullYear()}-${String(tzDate.getUTCMonth() + 1).padStart(2, '0')}`
-
-    const statsPipeline = client.pipeline()
-    for (const accountId of accountIds) {
-      statsPipeline.hgetall(`account_usage:${accountId}`)
-      statsPipeline.hgetall(`account_usage:daily:${accountId}:${today}`)
-      statsPipeline.hgetall(`account_usage:monthly:${accountId}:${currentMonth}`)
-    }
-    const statsResults = await statsPipeline.exec()
-
-    // 处理统计数据
-    const allUsageStatsMap = new Map()
-    const parseUsage = (data) => ({
-      requests: parseInt(data?.totalRequests || data?.requests) || 0,
-      tokens: parseInt(data?.totalTokens || data?.tokens) || 0,
-      inputTokens: parseInt(data?.totalInputTokens || data?.inputTokens) || 0,
-      outputTokens: parseInt(data?.totalOutputTokens || data?.outputTokens) || 0,
-      cacheCreateTokens: parseInt(data?.totalCacheCreateTokens || data?.cacheCreateTokens) || 0,
-      cacheReadTokens: parseInt(data?.totalCacheReadTokens || data?.cacheReadTokens) || 0,
-      allTokens:
-        parseInt(data?.totalAllTokens || data?.allTokens) ||
-        (parseInt(data?.totalInputTokens || data?.inputTokens) || 0) +
-          (parseInt(data?.totalOutputTokens || data?.outputTokens) || 0) +
-          (parseInt(data?.totalCacheCreateTokens || data?.cacheCreateTokens) || 0) +
-          (parseInt(data?.totalCacheReadTokens || data?.cacheReadTokens) || 0)
-    })
-
-    // 构建 accountId -> createdAt 映射用于计算 averages
-    const accountCreatedAtMap = new Map()
-    for (const account of accounts) {
-      accountCreatedAtMap.set(
-        account.id,
-        account.createdAt ? new Date(account.createdAt) : new Date()
-      )
-    }
-
-    for (let i = 0; i < accountIds.length; i++) {
-      const accountId = accountIds[i]
-      const [errTotal, total] = statsResults[i * 3]
-      const [errDaily, daily] = statsResults[i * 3 + 1]
-      const [errMonthly, monthly] = statsResults[i * 3 + 2]
-
-      const totalData = errTotal ? {} : parseUsage(total)
-      const totalTokens = totalData.tokens || 0
-      const totalRequests = totalData.requests || 0
-
-      // 计算 averages
-      const createdAt = accountCreatedAtMap.get(accountId)
-      const now = new Date()
-      const daysSinceCreated = Math.max(1, Math.ceil((now - createdAt) / (1000 * 60 * 60 * 24)))
-      const totalMinutes = Math.max(1, daysSinceCreated * 24 * 60)
-
-      allUsageStatsMap.set(accountId, {
-        total: totalData,
-        daily: errDaily ? {} : parseUsage(daily),
-        monthly: errMonthly ? {} : parseUsage(monthly),
-        averages: {
-          rpm: Math.round((totalRequests / totalMinutes) * 100) / 100,
-          tpm: Math.round((totalTokens / totalMinutes) * 100) / 100,
-          dailyRequests: Math.round((totalRequests / daysSinceCreated) * 100) / 100,
-          dailyTokens: Math.round((totalTokens / daysSinceCreated) * 100) / 100
-        }
-      })
-    }
+    const usageStatsEntries = await Promise.all(
+      accountIds.map(async (accountId) => [
+        accountId,
+        await redis.getAccountUsageStats(accountId, 'droid')
+      ])
+    )
+    const allUsageStatsMap = new Map(usageStatsEntries)
 
     // 处理账户数据
     const accountsWithStats = accounts.map((account) => {

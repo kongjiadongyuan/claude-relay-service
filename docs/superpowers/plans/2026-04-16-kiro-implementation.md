@@ -1136,7 +1136,7 @@ git commit -m "feat: add kiro admin ui support"
 - Modify: `docs/superpowers/specs/2026-04-16-kiro-design.md` (only if the implementation reveals a real design delta)
 - Modify: `docs/superpowers/plans/2026-04-16-kiro-implementation.md` (check boxes and notes only)
 
-- [ ] **Step 1: Run the focused Kiro backend suite**
+- [x] **Step 1: Run the focused Kiro backend suite**
 
 Run:
 
@@ -1158,7 +1158,7 @@ npm test -- --runInBand \
 
 Expected: PASS
 
-- [ ] **Step 2: Run the existing regression-sensitive backend suite**
+- [x] **Step 2: Run the existing regression-sensitive backend suite**
 
 Run:
 
@@ -1172,7 +1172,7 @@ npm test -- --runInBand \
 
 Expected: PASS
 
-- [ ] **Step 3: Run lint and frontend build**
+- [x] **Step 3: Run lint and frontend build**
 
 Run:
 
@@ -1187,6 +1187,8 @@ Expected:
 - `vite build` exits 0
 
 - [ ] **Step 4: Perform the manual smoke checklist**
+
+> Note (2026-04-17): automated equivalents passed locally for login-session stub responses, manual import stub responses, relay/web-search/request-detail/quota/audit coverage, but the true browser/UI smoke still requires a real Kiro login and reachable upstream runtime.
 
 ```text
 1. Open Admin -> Accounts -> Add Account -> Kiro.

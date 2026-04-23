@@ -17,6 +17,7 @@ const { getSafeMessage } = require('./utils/errorSanitizer')
 const apiRoutes = require('./routes/api')
 const unifiedRoutes = require('./routes/unified')
 const adminRoutes = require('./routes/admin')
+const kiroAccountsRoutes = require('./routes/admin/kiroAccounts')
 const webRoutes = require('./routes/web')
 const apiStatsRoutes = require('./routes/apiStats')
 const geminiRoutes = require('./routes/geminiRoutes')
@@ -358,6 +359,7 @@ class Application {
         },
         apiRoutes
       )
+      this.app.get('/oauth/callback', kiroAccountsRoutes.handleOAuthCallback)
       this.app.use('/admin', adminRoutes)
       this.app.use('/users', userRoutes)
       // 使用 web 路由（包含 auth 和页面重定向）

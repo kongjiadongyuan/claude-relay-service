@@ -1,3 +1,4 @@
+const crypto = require('crypto')
 const axios = require('axios')
 
 const DEFAULT_OIDC_REGION = 'us-east-1'
@@ -11,6 +12,71 @@ const CODEWHISPERER_SCOPES = [
   'codewhisperer:transformations',
   'codewhisperer:taskassist'
 ]
+const OIDC_FINGERPRINT_SEED = 'oidc-session'
+const OIDC_SDK_VERSIONS = [
+  '3.980.0',
+  '3.975.0',
+  '3.972.0',
+  '3.808.0',
+  '3.738.0',
+  '3.737.0',
+  '3.736.0',
+  '3.735.0'
+]
+const OS_TYPES = ['darwin', 'windows', 'linux']
+const OS_VERSIONS = {
+  darwin: ['25.2.0', '25.1.0', '25.0.0', '24.5.0', '24.4.0', '24.3.0'],
+  windows: ['10.0.26200', '10.0.26100', '10.0.22631', '10.0.22621', '10.0.19045'],
+  linux: ['6.12.0', '6.11.0', '6.8.0', '6.6.0', '6.5.0', '6.1.0']
+}
+const NODE_VERSIONS = [
+  '22.21.1',
+  '22.21.0',
+  '22.20.0',
+  '22.19.0',
+  '22.18.0',
+  '20.18.0',
+  '20.17.0',
+  '20.16.0'
+]
+
+function normalizePlatformName(platform = process.platform) {
+  if (platform === 'win32') {
+    return 'windows'
+  }
+  if (platform === 'darwin') {
+    return 'darwin'
+  }
+  return 'linux'
+}
+
+function buildDeterministicHash(seed, scope) {
+  return crypto.createHash('sha256').update(`${seed}:${scope}`).digest('hex')
+}
+
+function pickDeterministic(seed, scope, values = []) {
+  if (!Array.isArray(values) || values.length === 0) {
+    return ''
+  }
+
+  const hash = buildDeterministicHash(seed, scope)
+  const index = Number.parseInt(hash.slice(0, 8), 16) % values.length
+  return values[index]
+}
+
+function resolveOidcFingerprint(seed = OIDC_FINGERPRINT_SEED) {
+  let osType = normalizePlatformName()
+  if (!OS_TYPES.includes(osType)) {
+    osType = pickDeterministic(seed, 'osType', OS_TYPES)
+  }
+
+  return {
+    oidcSdkVersion: pickDeterministic(seed, 'oidcSdkVersion', OIDC_SDK_VERSIONS),
+    osType,
+    osVersion: pickDeterministic(seed, 'osVersion', OS_VERSIONS[osType]),
+    nodeVersion: pickDeterministic(seed, 'nodeVersion', NODE_VERSIONS)
+  }
+}
 
 function normalizeRegion(region) {
   if (typeof region !== 'string') {
@@ -33,11 +99,14 @@ function getOidcEndpoint(region = DEFAULT_OIDC_REGION) {
   return `https://oidc.${normalizeRegion(region)}.amazonaws.com`
 }
 
-function buildOidcHeaders() {
+function buildOidcHeaders({ invocationId } = {}) {
+  const fingerprint = resolveOidcFingerprint()
+
   return {
     'Content-Type': 'application/json',
-    'x-amz-user-agent': 'aws-sdk-js/3.x KiroIDE',
-    'User-Agent': 'aws-sdk-js/3.x ua/2.1 lang/js api/sso-oidc#3.x KiroIDE',
+    'x-amz-user-agent': `aws-sdk-js/${fingerprint.oidcSdkVersion} KiroIDE`,
+    'User-Agent': `aws-sdk-js/${fingerprint.oidcSdkVersion} ua/2.1 os/${fingerprint.osType}#${fingerprint.osVersion} lang/js md/nodejs#${fingerprint.nodeVersion} api/sso-oidc#${fingerprint.oidcSdkVersion} m/E KiroIDE`,
+    'amz-sdk-invocation-id': normalizeString(invocationId) || crypto.randomUUID(),
     'amz-sdk-request': 'attempt=1; max=4'
   }
 }
@@ -50,7 +119,14 @@ function normalizeString(value) {
   return value.trim()
 }
 
-function buildAuthorizationUrl({ region, clientId, redirectUri, scopes, state, codeChallenge } = {}) {
+function buildAuthorizationUrl({
+  region,
+  clientId,
+  redirectUri,
+  scopes,
+  state,
+  codeChallenge
+} = {}) {
   const params = new URLSearchParams()
 
   params.set('response_type', 'code')
@@ -139,7 +215,7 @@ function buildUnexpectedTokenError(response, operationName) {
 
 async function registerDeviceClient({ region } = {}) {
   const response = await postJson(`${getOidcEndpoint(region)}/client/register`, {
-    clientName: 'KiroIDE device client',
+    clientName: 'Kiro IDE',
     clientType: 'public',
     scopes: CODEWHISPERER_SCOPES,
     grantTypes: ['urn:ietf:params:oauth:grant-type:device_code', 'refresh_token']
@@ -151,7 +227,7 @@ async function registerDeviceClient({ region } = {}) {
 
 async function registerAuthCodeClient({ region, redirectUri, issuerUrl } = {}) {
   const body = {
-    clientName: 'KiroIDE auth code client',
+    clientName: 'Kiro IDE',
     clientType: 'public',
     scopes: CODEWHISPERER_SCOPES,
     grantTypes: ['authorization_code', 'refresh_token']
@@ -212,7 +288,14 @@ async function exchangeDeviceCode({ region, clientId, clientSecret, deviceCode }
   }
 }
 
-async function exchangeAuthCode({ region, clientId, clientSecret, code, codeVerifier, redirectUri } = {}) {
+async function exchangeAuthCode({
+  region,
+  clientId,
+  clientSecret,
+  code,
+  codeVerifier,
+  redirectUri
+} = {}) {
   const response = await postJson(`${getOidcEndpoint(region)}/token`, {
     clientId: normalizeString(clientId),
     clientSecret: normalizeString(clientSecret),

@@ -32,6 +32,7 @@ const redis = require('../src/models/redis')
 const claudeRelayConfigService = require('../src/services/claudeRelayConfigService')
 const claudeAccountService = require('../src/services/account/claudeAccountService')
 const openaiAccountService = require('../src/services/account/openaiAccountService')
+const openaiResponsesAccountService = require('../src/services/account/openaiResponsesAccountService')
 const bedrockAccountService = require('../src/services/account/bedrockAccountService')
 const requestDetailService = require('../src/services/requestDetailService')
 
@@ -101,6 +102,58 @@ describe('requestDetailService', () => {
     expect(storedPayload.reasoningSource).toBe('reasoning.effort')
     expect(multi.zadd).toHaveBeenCalled()
     expect(exec).toHaveBeenCalled()
+  })
+
+  test('captureRequestDetail preserves kiro continuation audit fields', async () => {
+    const exec = jest.fn().mockResolvedValue([])
+    const multi = {
+      set: jest.fn().mockReturnThis(),
+      zadd: jest.fn().mockReturnThis(),
+      expire: jest.fn().mockReturnThis(),
+      exec
+    }
+
+    claudeRelayConfigService.getConfig.mockResolvedValue({
+      requestDetailCaptureEnabled: true,
+      requestDetailRetentionHours: 6,
+      requestDetailBodyPreviewEnabled: false
+    })
+    redis.getClient.mockReturnValue({ multi: jest.fn(() => multi) })
+
+    await requestDetailService.captureRequestDetail({
+      requestId: 'req_kiro_continuation_1',
+      timestamp: '2026-04-07T12:05:00.000Z',
+      endpoint: '/kiro/api/v1/messages',
+      method: 'POST',
+      statusCode: 200,
+      accountId: 'kiro_1',
+      accountType: 'kiro',
+      model: 'kiro-claude-sonnet-4-5',
+      providerAudit: {
+        requestConversationState: {
+          conversationId: 'conv_req_1',
+          continuationId: 'cont_req_1'
+        },
+        responseConversationState: {
+          conversationId: 'conv_resp_1',
+          continuationId: 'cont_resp_1'
+        }
+      }
+    })
+
+    const storedPayload = JSON.parse(multi.set.mock.calls[0][1])
+    expect(storedPayload.providerAudit).toEqual(
+      expect.objectContaining({
+        requestConversationState: {
+          conversationId: 'conv_req_1',
+          continuationId: 'cont_req_1'
+        },
+        responseConversationState: {
+          conversationId: 'conv_resp_1',
+          continuationId: 'cont_resp_1'
+        }
+      })
+    )
   })
 
   test('listRequestDetails applies openai cache display flags and openai hit-rate formula', async () => {
@@ -1672,6 +1725,121 @@ describe('requestDetailService', () => {
     expect(result.pagination.totalPages).toBe(2)
     expect(result.records.map((record) => record.requestId)).toEqual(['req_0'])
     expect(client.zrangebyscore).toHaveBeenCalledTimes(1)
+  })
+
+  test('listRequestDetails keeps same bare account id distinct in available filters across platforms', async () => {
+    claudeRelayConfigService.getConfig.mockResolvedValue({
+      requestDetailCaptureEnabled: true,
+      requestDetailRetentionHours: 6,
+      requestDetailBodyPreviewEnabled: true
+    })
+
+    openaiAccountService.getAccount.mockImplementation(async (accountId) =>
+      accountId === 'shared-1' ? { name: 'OpenAI Shared' } : null
+    )
+    openaiResponsesAccountService.getAccount.mockImplementation(async (accountId) =>
+      accountId === 'shared-1' ? { name: 'Responses Shared' } : null
+    )
+
+    redis.getClient.mockReturnValue({
+      zrangebyscore: jest
+        .fn()
+        .mockResolvedValue(['req_openai', '1775563200000', 'req_responses', '1775566800000']),
+      mget: jest.fn().mockResolvedValue([
+        JSON.stringify({
+          requestId: 'req_openai',
+          timestamp: '2026-04-07T12:00:00.000Z',
+          endpoint: '/openai/v1/chat/completions',
+          method: 'POST',
+          apiKeyId: 'key_1',
+          accountId: 'shared-1',
+          accountType: 'openai',
+          model: 'gpt-4o'
+        }),
+        JSON.stringify({
+          requestId: 'req_responses',
+          timestamp: '2026-04-07T13:00:00.000Z',
+          endpoint: '/openai/v1/responses',
+          method: 'POST',
+          apiKeyId: 'key_2',
+          accountId: 'shared-1',
+          accountType: 'openai-responses',
+          model: 'gpt-4o-mini'
+        })
+      ]),
+      set: jest.fn().mockResolvedValue('OK')
+    })
+
+    const result = await requestDetailService.listRequestDetails({
+      startDate: '2026-04-07T00:00:00.000Z',
+      endDate: '2026-04-07T23:59:59.000Z'
+    })
+
+    expect(result.availableFilters.accounts).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: 'shared-1',
+          name: 'OpenAI Shared',
+          accountType: 'openai'
+        }),
+        expect.objectContaining({
+          id: 'shared-1',
+          name: 'Responses Shared',
+          accountType: 'openai-responses'
+        })
+      ])
+    )
+    expect(result.availableFilters.accounts).toHaveLength(2)
+    expect(openaiAccountService.getAccount).toHaveBeenCalledWith('shared-1')
+    expect(openaiResponsesAccountService.getAccount).toHaveBeenCalledWith('shared-1')
+  })
+
+  test('listRequestDetails does not overwrite recorded accountType for shared bare ids', async () => {
+    claudeRelayConfigService.getConfig.mockResolvedValue({
+      requestDetailCaptureEnabled: true,
+      requestDetailRetentionHours: 6,
+      requestDetailBodyPreviewEnabled: true
+    })
+
+    openaiAccountService.getAccount.mockImplementation(async (accountId) =>
+      accountId === 'shared-1' ? { name: 'OpenAI Shared' } : null
+    )
+    openaiResponsesAccountService.getAccount.mockImplementation(async (accountId) =>
+      accountId === 'shared-1' ? { name: 'Responses Shared' } : null
+    )
+
+    redis.getClient.mockReturnValue({
+      zrangebyscore: jest.fn().mockResolvedValue(['req_responses', '1775563200000']),
+      mget: jest.fn().mockResolvedValue([
+        JSON.stringify({
+          requestId: 'req_responses',
+          timestamp: '2026-04-07T12:00:00.000Z',
+          endpoint: '/openai/v1/responses',
+          method: 'POST',
+          apiKeyId: 'key_1',
+          accountId: 'shared-1',
+          accountType: 'openai-responses',
+          model: 'gpt-4o-mini'
+        })
+      ]),
+      set: jest.fn().mockResolvedValue('OK')
+    })
+
+    const result = await requestDetailService.listRequestDetails({
+      startDate: '2026-04-07T00:00:00.000Z',
+      endDate: '2026-04-07T23:59:59.000Z'
+    })
+
+    expect(result.records).toHaveLength(1)
+    expect(result.records[0]).toEqual(
+      expect.objectContaining({
+        accountId: 'shared-1',
+        accountType: 'openai-responses',
+        accountTypeName: 'OpenAI Responses',
+        accountName: 'Responses Shared'
+      })
+    )
+    expect(openaiResponsesAccountService.getAccount).toHaveBeenCalledWith('shared-1')
   })
 
   test('listRequestDetails backfills invalid timestamps from day-index scores', async () => {

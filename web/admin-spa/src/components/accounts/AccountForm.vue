@@ -71,7 +71,7 @@
               <!-- 平台分组选择器 -->
               <div class="space-y-3">
                 <!-- 分组选择器 -->
-                <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                <div class="grid grid-cols-2 gap-2 sm:grid-cols-5">
                   <!-- Claude 分组 -->
                   <div
                     class="group relative cursor-pointer overflow-hidden rounded-lg border-2 transition-all duration-200"
@@ -202,6 +202,37 @@
                         Droid
                       </h4>
                       <p class="text-xs text-gray-600 dark:text-gray-400">Claude Droid</p>
+                    </div>
+                  </div>
+
+                  <!-- Kiro 分组 -->
+                  <div
+                    class="group relative cursor-pointer overflow-hidden rounded-lg border-2 transition-all duration-200"
+                    :class="[
+                      platformGroup === 'kiro'
+                        ? 'border-lime-500 bg-gradient-to-br from-lime-50 to-emerald-50 shadow-md dark:from-lime-900/20 dark:to-emerald-900/20'
+                        : 'border-gray-200 bg-white hover:border-lime-300 hover:shadow dark:border-gray-700 dark:bg-gray-800 dark:hover:border-lime-600'
+                    ]"
+                    @click="selectPlatformGroup('kiro')"
+                  >
+                    <div class="p-3">
+                      <div class="flex items-center justify-between">
+                        <div
+                          class="flex h-8 w-8 items-center justify-center rounded-md bg-gradient-to-br from-lime-500 to-emerald-600"
+                        >
+                          <i class="fas fa-seedling text-sm text-white"></i>
+                        </div>
+                        <div
+                          v-if="platformGroup === 'kiro'"
+                          class="flex h-5 w-5 items-center justify-center rounded-full bg-lime-500"
+                        >
+                          <i class="fas fa-check text-xs text-white"></i>
+                        </div>
+                      </div>
+                      <h4 class="mt-2 text-sm font-semibold text-gray-900 dark:text-gray-100">
+                        Kiro
+                      </h4>
+                      <p class="text-xs text-gray-600 dark:text-gray-400">Amazon Builder</p>
                     </div>
                   </div>
                 </div>
@@ -568,6 +599,37 @@
                         </div>
                       </label>
                     </template>
+
+                    <!-- Kiro 子选项 -->
+                    <template v-if="platformGroup === 'kiro'">
+                      <label
+                        class="group relative flex cursor-pointer items-center rounded-md border p-2 transition-all"
+                        :class="[
+                          form.platform === 'kiro'
+                            ? 'border-lime-500 bg-lime-50 dark:border-lime-400 dark:bg-lime-900/30'
+                            : 'border-gray-300 bg-white hover:border-lime-400 hover:bg-lime-50/50 dark:border-gray-600 dark:bg-gray-700 dark:hover:border-lime-500 dark:hover:bg-lime-900/20'
+                        ]"
+                      >
+                        <input v-model="form.platform" class="sr-only" type="radio" value="kiro" />
+                        <div class="flex items-center gap-2">
+                          <i class="fas fa-seedling text-sm text-lime-600 dark:text-lime-400"></i>
+                          <div>
+                            <span class="block text-xs font-medium text-gray-900 dark:text-gray-100"
+                              >Kiro Native</span
+                            >
+                            <span class="text-xs text-gray-500 dark:text-gray-400"
+                              >Builder / IDC</span
+                            >
+                          </div>
+                        </div>
+                        <div
+                          v-if="form.platform === 'kiro'"
+                          class="absolute right-1 top-1 flex h-4 w-4 items-center justify-center rounded-full bg-lime-500"
+                        >
+                          <i class="fas fa-check text-xs text-white"></i>
+                        </div>
+                      </label>
+                    </template>
                   </div>
                 </div>
               </div>
@@ -581,7 +643,8 @@
                 form.platform !== 'bedrock' &&
                 form.platform !== 'azure_openai' &&
                 form.platform !== 'openai-responses' &&
-                form.platform !== 'gemini-api'
+                form.platform !== 'gemini-api' &&
+                form.platform !== 'kiro'
               "
             >
               <label class="mb-3 block text-sm font-semibold text-gray-700 dark:text-gray-300"
@@ -632,6 +695,156 @@
                     >使用 API Key (支持多个)</span
                   >
                 </label>
+              </div>
+            </div>
+
+            <div v-if="!isEdit && form.platform === 'kiro'" class="space-y-4">
+              <label class="mb-3 block text-sm font-semibold text-gray-700 dark:text-gray-300"
+                >Kiro 接入方式</label
+              >
+              <div class="grid gap-3 md:grid-cols-3">
+                <label
+                  class="cursor-pointer rounded-xl border p-4 transition-all"
+                  :class="
+                    form.authenticationMethod === 'builder_id'
+                      ? 'border-lime-500 bg-lime-50 shadow-sm dark:border-lime-400 dark:bg-lime-900/20'
+                      : 'border-gray-200 bg-white hover:border-lime-300 dark:border-gray-700 dark:bg-gray-800'
+                  "
+                >
+                  <input
+                    :checked="form.authenticationMethod === 'builder_id'"
+                    class="sr-only"
+                    type="radio"
+                    @change="setKiroAuthMode('builder_id')"
+                  />
+                  <div class="flex items-start gap-3">
+                    <div
+                      class="mt-0.5 flex h-9 w-9 items-center justify-center rounded-lg bg-lime-500 text-white"
+                    >
+                      <i class="fas fa-user-lock text-sm" />
+                    </div>
+                    <div>
+                      <div class="text-sm font-semibold text-gray-900 dark:text-gray-100">
+                        Builder ID
+                      </div>
+                      <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                        设备码授权，不依赖 localhost 回调。
+                      </p>
+                    </div>
+                  </div>
+                </label>
+
+                <label
+                  class="cursor-pointer rounded-xl border p-4 transition-all"
+                  :class="
+                    form.authenticationMethod === 'idc'
+                      ? 'border-emerald-500 bg-emerald-50 shadow-sm dark:border-emerald-400 dark:bg-emerald-900/20'
+                      : 'border-gray-200 bg-white hover:border-emerald-300 dark:border-gray-700 dark:bg-gray-800'
+                  "
+                >
+                  <input
+                    :checked="form.authenticationMethod === 'idc'"
+                    class="sr-only"
+                    type="radio"
+                    @change="setKiroAuthMode('idc')"
+                  />
+                  <div class="flex items-start gap-3">
+                    <div
+                      class="mt-0.5 flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-500 text-white"
+                    >
+                      <i class="fab fa-aws text-sm" />
+                    </div>
+                    <div>
+                      <div class="text-sm font-semibold text-gray-900 dark:text-gray-100">
+                        AWS IDC
+                      </div>
+                      <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                        需要 Start URL 与 Region，完成区域化 OIDC 登录。
+                      </p>
+                    </div>
+                  </div>
+                </label>
+
+                <label
+                  class="cursor-pointer rounded-xl border p-4 transition-all"
+                  :class="
+                    form.authenticationMethod === 'manual'
+                      ? 'border-amber-500 bg-amber-50 shadow-sm dark:border-amber-400 dark:bg-amber-900/20'
+                      : 'border-gray-200 bg-white hover:border-amber-300 dark:border-gray-700 dark:bg-gray-800'
+                  "
+                >
+                  <input
+                    :checked="form.authenticationMethod === 'manual'"
+                    class="sr-only"
+                    type="radio"
+                    @change="setKiroAuthMode('manual')"
+                  />
+                  <div class="flex items-start gap-3">
+                    <div
+                      class="mt-0.5 flex h-9 w-9 items-center justify-center rounded-lg bg-amber-500 text-white"
+                    >
+                      <i class="fas fa-file-import text-sm" />
+                    </div>
+                    <div>
+                      <div class="text-sm font-semibold text-gray-900 dark:text-gray-100">
+                        手动导入
+                      </div>
+                      <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                        直接录入现有凭证，适合作为 break-glass 导入。
+                      </p>
+                    </div>
+                  </div>
+                </label>
+              </div>
+
+              <div
+                v-if="form.authenticationMethod === 'idc'"
+                class="grid gap-4 rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 dark:border-emerald-700 dark:bg-emerald-900/20 md:grid-cols-2"
+              >
+                <div>
+                  <label class="mb-2 block text-sm font-semibold text-gray-700 dark:text-gray-300"
+                    >Start URL *</label
+                  >
+                  <input
+                    v-model="form.startUrl"
+                    class="form-input w-full border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200"
+                    :class="{ 'border-red-500': errors.startUrl }"
+                    placeholder="https://your-company.awsapps.com/start"
+                    type="text"
+                  />
+                  <p v-if="errors.startUrl" class="mt-1 text-xs text-red-500">
+                    {{ errors.startUrl }}
+                  </p>
+                </div>
+                <div>
+                  <label class="mb-2 block text-sm font-semibold text-gray-700 dark:text-gray-300"
+                    >Region *</label
+                  >
+                  <input
+                    v-model="form.region"
+                    class="form-input w-full border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200"
+                    :class="{ 'border-red-500': errors.region }"
+                    placeholder="us-east-1"
+                    type="text"
+                  />
+                  <p v-if="errors.region" class="mt-1 text-xs text-red-500">
+                    {{ errors.region }}
+                  </p>
+                </div>
+              </div>
+
+              <div
+                class="rounded-xl border border-lime-200 bg-lime-50/80 p-4 text-xs text-lime-800 dark:border-lime-700 dark:bg-lime-900/20 dark:text-lime-200"
+              >
+                <p class="font-medium"><i class="fas fa-shield-alt mr-1" />Kiro 原生登录说明</p>
+                <ul class="mt-2 list-disc space-y-1 pl-4">
+                  <li>Builder ID / IDC 会在下一步创建登录会话，并轮询远端授权结果。</li>
+                  <li>手动导入仅写入凭证，不经过浏览器回调。</li>
+                  <li>
+                    前端展示的 <code>expiresAt</code> 仍是业务/订阅到期时间；Access Token 到期使用
+                    <code>tokenExpiresAt</code>。
+                  </li>
+                </ul>
               </div>
             </div>
 
@@ -2048,6 +2261,13 @@
                   >
                     请输入有效的 Droid Access Token，并同时提供 Refresh Token 以支持自动刷新。
                   </p>
+                  <p
+                    v-else-if="form.platform === 'kiro'"
+                    class="mb-2 text-sm text-blue-800 dark:text-blue-300"
+                  >
+                    Kiro 手动导入至少需要 Refresh Token；Access Token
+                    可选，提供后可缩短首次刷新等待。
+                  </p>
                   <div
                     class="mb-2 mt-2 rounded-lg border border-blue-300 bg-white/80 p-3 dark:border-blue-600 dark:bg-gray-800/80"
                   >
@@ -2091,9 +2311,23 @@
                       请从已完成授权的 Droid CLI 或 Factory.ai 导出的凭证中获取 Access Token 与
                       Refresh Token。
                     </p>
+                    <p
+                      v-else-if="form.platform === 'kiro'"
+                      class="text-xs text-blue-800 dark:text-blue-300"
+                    >
+                      请从已完成登录的 Kiro 客户端导出凭证。当前至少需要 Refresh Token；如果同时提供
+                      Access Token，系统可更快完成首次刷新。
+                    </p>
                   </div>
                   <p
-                    v-if="form.platform !== 'droid'"
+                    v-if="form.platform === 'kiro'"
+                    class="text-xs text-amber-600 dark:text-amber-400"
+                  >
+                    ⚠️ Kiro 手动导入必须填写 Refresh
+                    Token；当前导入只会提交凭证，不代表已完成可用性校验。
+                  </p>
+                  <p
+                    v-else-if="form.platform !== 'droid'"
                     class="text-xs text-blue-600 dark:text-blue-400"
                   >
                     💡 如果未填写 Refresh Token，Token 过期后需要手动更新。
@@ -2104,19 +2338,28 @@
                 </div>
               </div>
 
-              <div v-if="form.platform === 'openai'">
+              <div v-if="form.platform === 'openai' || form.platform === 'kiro'">
                 <label class="mb-3 block text-sm font-semibold text-gray-700 dark:text-gray-300"
                   >Access Token (可选)</label
                 >
                 <textarea
                   v-model="form.accessToken"
                   class="form-input w-full resize-none border-gray-300 font-mono text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200 dark:placeholder-gray-400"
-                  placeholder="可选：如果不填写，系统会自动通过 Refresh Token 获取..."
+                  :placeholder="
+                    form.platform === 'kiro'
+                      ? '可选：如果不填写，系统会在后续刷新时通过 Refresh Token 获取...'
+                      : '可选：如果不填写，系统会自动通过 Refresh Token 获取...'
+                  "
                   rows="4"
                 />
                 <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">
                   <i class="fas fa-info-circle mr-1" />
-                  Access Token 可选填。如果不提供，系统会通过 Refresh Token 自动获取。
+                  <template v-if="form.platform === 'kiro'">
+                    Access Token 可选填。Kiro 当前以 Refresh Token 作为手动导入的最小必需凭证。
+                  </template>
+                  <template v-else>
+                    Access Token 可选填。如果不提供，系统会通过 Refresh Token 自动获取。
+                  </template>
                 </p>
               </div>
 
@@ -2137,7 +2380,13 @@
                 </p>
               </div>
 
-              <div v-if="form.platform === 'openai' || form.platform === 'droid'">
+              <div
+                v-if="
+                  form.platform === 'openai' ||
+                  form.platform === 'droid' ||
+                  form.platform === 'kiro'
+                "
+              >
                 <label class="mb-3 block text-sm font-semibold text-gray-700 dark:text-gray-300"
                   >Refresh Token *</label
                 >
@@ -2156,6 +2405,10 @@
                   <i class="fas fa-info-circle mr-1" />
                   <template v-if="form.platform === 'openai'">
                     系统将使用 Refresh Token 自动获取 Access Token 和用户信息
+                  </template>
+                  <template v-else-if="form.platform === 'kiro'">
+                    系统将使用 Refresh Token 触发后续 Kiro
+                    刷新；当前导入只提交凭证，仍需回到账户列表确认状态。
                   </template>
                   <template v-else>
                     系统将使用 Refresh Token 自动刷新 Factory.ai 访问令牌，确保账户保持可用。
@@ -2312,6 +2565,7 @@
         <OAuthFlow
           v-if="oauthStep === 2 && form.addType === 'oauth'"
           ref="oauthFlowRef"
+          :auth-config="kiroAuthConfig"
           :platform="form.platform"
           :proxy="form.proxy"
           @back="oauthStep = 1"
@@ -4159,6 +4413,8 @@ const determinePlatformGroup = (platform) => {
     return 'gemini'
   } else if (platform === 'droid') {
     return 'droid'
+  } else if (platform === 'kiro') {
+    return 'kiro'
   }
   return ''
 }
@@ -4314,6 +4570,13 @@ const form = ref({
     if (platform === 'gemini' || platform === 'gemini-antigravity' || platform === 'openai')
       return 'oauth'
     if (platform === 'claude') return 'oauth'
+    if (platform === 'kiro') {
+      const method =
+        typeof props.account?.authenticationMethod === 'string'
+          ? props.account.authenticationMethod.trim().toLowerCase()
+          : ''
+      return method === 'manual' ? 'manual' : 'oauth'
+    }
     return 'manual'
   })(),
   name: props.account?.name || '',
@@ -4381,6 +4644,7 @@ const form = ref({
   accessKeyId: props.account?.accessKeyId || '',
   secretAccessKey: props.account?.secretAccessKey || '',
   region: props.account?.region || '',
+  startUrl: props.account?.startUrl || '',
   sessionToken: props.account?.sessionToken || '',
   bearerToken: props.account?.bearerToken || '', // Bearer Token 字段
   defaultModel: props.account?.defaultModel || '',
@@ -4555,6 +4819,7 @@ const errors = ref({
   accessKeyId: '',
   secretAccessKey: '',
   region: '',
+  startUrl: '',
   bearerToken: '',
   azureEndpoint: '',
   deploymentName: ''
@@ -4564,6 +4829,33 @@ const errors = ref({
 const canProceed = computed(() => {
   return form.value.name?.trim() && form.value.platform
 })
+
+const normalizedKiroAuthMethod = computed(() => {
+  const rawValue =
+    typeof form.value.authenticationMethod === 'string'
+      ? form.value.authenticationMethod.trim().toLowerCase()
+      : ''
+
+  if (rawValue === 'builder-id') return 'builder_id'
+  if (['builder_id', 'idc', 'manual'].includes(rawValue)) return rawValue
+  return 'builder_id'
+})
+
+const kiroAuthConfig = computed(() => ({
+  method: normalizedKiroAuthMethod.value,
+  mode:
+    normalizedKiroAuthMethod.value === 'builder_id' || normalizedKiroAuthMethod.value === 'idc'
+      ? 'device_code'
+      : 'auth_code',
+  name: form.value.name?.trim() || '',
+  description: form.value.description?.trim() || '',
+  accountType: form.value.accountType,
+  groupId: form.value.accountType === 'group' ? form.value.groupId : undefined,
+  groupIds: form.value.accountType === 'group' ? form.value.groupIds : undefined,
+  region: form.value.region?.trim() || '',
+  startUrl: form.value.startUrl?.trim() || '',
+  expiresAt: form.value.expiresAt || undefined
+}))
 
 // 计算是否可以交换Setup Token code
 const canExchangeSetupToken = computed(() => {
@@ -4678,6 +4970,23 @@ const selectPlatformGroup = (group) => {
     form.value.platform = 'gemini' // Default to Gemini CLI, user can select Antigravity
   } else if (group === 'droid') {
     form.value.platform = 'droid'
+  } else if (group === 'kiro') {
+    form.value.platform = 'kiro'
+  }
+}
+
+const setKiroAuthMode = (mode) => {
+  const normalizedMode = mode === 'builder-id' ? 'builder_id' : mode
+  form.value.authenticationMethod = normalizedMode
+  form.value.addType = normalizedMode === 'manual' ? 'manual' : 'oauth'
+
+  if (normalizedMode !== 'idc') {
+    errors.value.startUrl = ''
+    errors.value.region = ''
+  }
+
+  if (normalizedMode === 'manual') {
+    oauthStep.value = 1
   }
 }
 
@@ -4685,6 +4994,7 @@ const selectPlatformGroup = (group) => {
 const nextStep = async () => {
   // 清除之前的错误
   errors.value.name = ''
+  errors.value.startUrl = ''
 
   if (!canProceed.value) {
     if (!form.value.name || form.value.name.trim() === '') {
@@ -4708,6 +5018,18 @@ const nextStep = async () => {
       form.value.groupId = form.value.groupIds[0]
     } else {
       form.value.groupId = ''
+    }
+  }
+
+  if (form.value.platform === 'kiro' && normalizedKiroAuthMethod.value === 'idc') {
+    if (!form.value.startUrl || form.value.startUrl.trim() === '') {
+      errors.value.startUrl = '请填写 AWS IDC Start URL'
+      return
+    }
+
+    if (!form.value.region || form.value.region.trim() === '') {
+      errors.value.region = '请填写 AWS 区域'
+      return
     }
   }
 
@@ -4981,6 +5303,16 @@ const handleOAuthSuccess = async (tokenInfoOrList) => {
   loading.value = true
   try {
     const currentPlatform = form.value.platform
+
+    if (currentPlatform === 'kiro') {
+      await accountsStore.fetchKiroAccounts()
+      emit('success', {
+        platform: 'kiro',
+        nativeSession: true,
+        response: Array.isArray(tokenInfoOrList) ? tokenInfoOrList[0] : tokenInfoOrList
+      })
+      return
+    }
 
     // Claude 平台支持批量创建
     if (currentPlatform === 'claude' && Array.isArray(tokenInfoOrList)) {
@@ -5333,6 +5665,11 @@ const createAccount = async () => {
         errors.value.refreshToken = '请填写 Refresh Token'
         hasError = true
       }
+    } else if (form.value.platform === 'kiro') {
+      if (!form.value.refreshToken || form.value.refreshToken.trim() === '') {
+        errors.value.refreshToken = '请填写 Refresh Token'
+        hasError = true
+      }
     } else if (form.value.platform === 'claude') {
       // Claude 平台需要 Access Token
       if (!form.value.accessToken || form.value.accessToken.trim() === '') {
@@ -5477,6 +5814,29 @@ const createAccount = async () => {
       data.needsImmediateRefresh = true
       data.requireRefreshSuccess = true // 必须刷新成功才能创建账户
       data.priority = form.value.priority || 50
+    } else if (form.value.platform === 'kiro') {
+      data.method = 'manual'
+      data.mode = 'manual_import'
+      data.authenticationMethod = 'manual'
+      data.priority = form.value.priority || 50
+
+      const accessToken = form.value.accessToken?.trim() || ''
+      const refreshToken = form.value.refreshToken?.trim() || ''
+      const region = form.value.region?.trim() || ''
+      const startUrl = form.value.startUrl?.trim() || ''
+
+      if (accessToken) {
+        data.accessToken = accessToken
+      }
+      if (refreshToken) {
+        data.refreshToken = refreshToken
+      }
+      if (region) {
+        data.region = region
+      }
+      if (startUrl) {
+        data.startUrl = startUrl
+      }
     } else if (form.value.platform === 'droid') {
       data.priority = form.value.priority || 50
       data.endpointType = form.value.endpointType || 'anthropic'
@@ -5600,11 +5960,18 @@ const createAccount = async () => {
       result = await accountsStore.createGeminiAccount(data)
     } else if (form.value.platform === 'gemini-api') {
       result = await accountsStore.createGeminiApiAccount(data)
+    } else if (form.value.platform === 'kiro') {
+      result = await accountsStore.importKiroCredentials(data)
     } else {
       throw new Error(`不支持的平台: ${form.value.platform}`)
     }
 
-    emit('success', result)
+    emit(
+      'success',
+      form.value.platform === 'kiro'
+        ? { platform: 'kiro', nativeImport: true, response: result }
+        : result
+    )
   } catch (error) {
     // 显示详细的错误信息
     const errorMessage = error.response?.data?.error || error.message || '账户创建失败'
@@ -6156,6 +6523,8 @@ const handleApiKeyRefresh = async () => {
 watch(
   () => form.value.platform,
   (newPlatform) => {
+    platformGroup.value = determinePlatformGroup(newPlatform)
+
     // 处理添加方式的自动切换
     if (
       newPlatform === 'claude-console' ||
@@ -6176,6 +6545,10 @@ watch(
     } else if (newPlatform === 'gemini-api' || newPlatform === 'azure_openai') {
       // 切换到 Gemini API 或 Azure OpenAI 时，使用 apikey 模式（直接创建，不需要 OAuth 流程）
       form.value.addType = 'apikey'
+    } else if (newPlatform === 'kiro') {
+      const currentMethod = normalizedKiroAuthMethod.value
+      form.value.authenticationMethod = currentMethod
+      form.value.addType = currentMethod === 'manual' ? 'manual' : 'oauth'
     }
 
     // 平台变化时，清空分组选择
@@ -6488,6 +6861,7 @@ watch(
         accessKeyId: '', // 编辑模式不显示现有的访问密钥
         secretAccessKey: '', // 编辑模式不显示现有的秘密密钥
         region: newAccount.region || '',
+        startUrl: newAccount.startUrl || '',
         sessionToken: '', // 编辑模式不显示现有的会话令牌
         defaultModel: newAccount.defaultModel || '',
         smallFastModel: newAccount.smallFastModel || '',

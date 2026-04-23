@@ -357,6 +357,8 @@ class PricingService {
       return null
     }
 
+    const normalizeLookupKey = (value) => value.toLowerCase().replace(/[._-]/g, '')
+
     // 尝试直接匹配
     if (this.pricingData[modelName]) {
       logger.debug(`💰 Found exact pricing match for ${modelName}`)
@@ -386,10 +388,10 @@ class PricingService {
     }
 
     // 尝试模糊匹配（处理版本号等变化）
-    const normalizedModel = modelName.toLowerCase().replace(/[_-]/g, '')
+    const normalizedModel = normalizeLookupKey(modelName)
 
     for (const [key, value] of Object.entries(this.pricingData)) {
-      const normalizedKey = key.toLowerCase().replace(/[_-]/g, '')
+      const normalizedKey = normalizeLookupKey(key)
       if (normalizedKey.includes(normalizedModel) || normalizedModel.includes(normalizedKey)) {
         logger.debug(`💰 Found pricing for ${modelName} using fuzzy match: ${key}`)
         return value

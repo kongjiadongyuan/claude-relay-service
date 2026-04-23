@@ -3,6 +3,7 @@ const ClaudeConsoleBalanceProvider = require('./claudeConsoleBalanceProvider')
 const OpenAIResponsesBalanceProvider = require('./openaiResponsesBalanceProvider')
 const GenericBalanceProvider = require('./genericBalanceProvider')
 const GeminiBalanceProvider = require('./geminiBalanceProvider')
+const KiroBalanceProvider = require('./kiroBalanceProvider')
 
 function registerAllProviders(balanceService) {
   // Claude
@@ -20,6 +21,7 @@ function registerAllProviders(balanceService) {
   balanceService.registerProvider('bedrock', new GenericBalanceProvider('bedrock'))
   balanceService.registerProvider('droid', new GenericBalanceProvider('droid'))
   balanceService.registerProvider('ccr', new GenericBalanceProvider('ccr'))
+  balanceService.registerProvider('kiro', new KiroBalanceProvider())
 }
 
 module.exports = { registerAllProviders }

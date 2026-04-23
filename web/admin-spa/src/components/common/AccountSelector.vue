@@ -130,7 +130,9 @@
                         ? 'Droid 专属账号'
                         : platform === 'gemini'
                           ? 'Gemini OAuth 专属账号'
-                          : 'OAuth 专属账号'
+                          : platform === 'kiro'
+                            ? 'Kiro 专属账号'
+                            : 'OAuth 专属账号'
                 }}
               </div>
               <div
@@ -145,13 +147,7 @@
                     <span class="text-gray-700 dark:text-gray-300">{{ account.name }}</span>
                     <span
                       class="ml-2 rounded-full px-2 py-0.5 text-xs"
-                      :class="
-                        account.isActive
-                          ? 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400'
-                          : account.status === 'unauthorized'
-                            ? 'bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-400'
-                            : 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400'
-                      "
+                      :class="getAccountStatusClass(account)"
                     >
                       {{ getAccountStatusText(account) }}
                     </span>
@@ -184,13 +180,7 @@
                     <span class="text-gray-700 dark:text-gray-300">{{ account.name }}</span>
                     <span
                       class="ml-2 rounded-full px-2 py-0.5 text-xs"
-                      :class="
-                        account.isActive
-                          ? 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400'
-                          : account.status === 'unauthorized'
-                            ? 'bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-400'
-                            : 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400'
-                      "
+                      :class="getAccountStatusClass(account)"
                     >
                       {{ getAccountStatusText(account) }}
                     </span>
@@ -223,13 +213,7 @@
                     <span class="text-gray-700 dark:text-gray-300">{{ account.name }}</span>
                     <span
                       class="ml-2 rounded-full px-2 py-0.5 text-xs"
-                      :class="
-                        account.isActive === 'true' || account.isActive === true
-                          ? 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400'
-                          : account.status === 'rate_limited'
-                            ? 'bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-400'
-                            : 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400'
-                      "
+                      :class="getAccountStatusClass(account)"
                     >
                       {{ getAccountStatusText(account) }}
                     </span>
@@ -262,13 +246,7 @@
                     <span class="text-gray-700 dark:text-gray-300">{{ account.name }}</span>
                     <span
                       class="ml-2 rounded-full px-2 py-0.5 text-xs"
-                      :class="
-                        account.isActive === 'true' || account.isActive === true
-                          ? 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400'
-                          : account.status === 'rate_limited'
-                            ? 'bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-400'
-                            : 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400'
-                      "
+                      :class="getAccountStatusClass(account)"
                     >
                       {{ getAccountStatusText(account) }}
                     </span>
@@ -297,6 +275,7 @@
 
 <script setup>
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import { getAccountStatusClass, getAccountStatusText } from '@/utils/accountStatus'
 import { formatDate } from '@/utils/tools'
 
 const props = defineProps({
@@ -307,7 +286,7 @@ const props = defineProps({
   platform: {
     type: String,
     required: true,
-    validator: (value) => ['claude', 'gemini', 'openai', 'bedrock', 'droid'].includes(value)
+    validator: (value) => ['claude', 'gemini', 'openai', 'bedrock', 'droid', 'kiro'].includes(value)
   },
   accounts: {
     type: Array,
@@ -395,40 +374,6 @@ const selectedLabel = computed(() => {
   return account ? `${account.name} (${getAccountStatusText(account)})` : ''
 })
 
-// 获取账户状态文本
-const getAccountStatusText = (account) => {
-  if (!account) return '未知'
-
-  // 处理 OpenAI-Responses 账号（isActive 可能是字符串）
-  const isActive = account.isActive === 'true' || account.isActive === true
-
-  // 优先使用 isActive 判断
-  if (!isActive) {
-    // 根据 status 提供更详细的状态信息
-    switch (account.status) {
-      case 'unauthorized':
-        return '未授权'
-      case 'error':
-        return 'Token错误'
-      case 'created':
-        return '待验证'
-      case 'rate_limited':
-        return '限流中'
-      case 'quota_exceeded':
-        return '额度超限'
-      default:
-        return '异常'
-    }
-  }
-
-  // 对于激活的账号，如果是限流状态也要显示
-  if (account.status === 'rate_limited') {
-    return '限流中'
-  }
-
-  return '正常'
-}
-
 // 按创建时间倒序排序账号
 const sortedAccounts = computed(() => {
   return [...props.accounts].sort((a, b) => {
@@ -473,6 +418,8 @@ const filteredOAuthAccounts = computed(() => {
   } else if (props.platform === 'gemini') {
     // 对于 Gemini，只显示 OAuth 类型的账号（排除 gemini-api）
     accounts = sortedAccounts.value.filter((a) => a.platform === 'gemini')
+  } else if (props.platform === 'kiro') {
+    accounts = sortedAccounts.value.filter((a) => a.platform === 'kiro')
   } else {
     // 其他平台显示所有非特殊类型的账号
     accounts = sortedAccounts.value.filter(

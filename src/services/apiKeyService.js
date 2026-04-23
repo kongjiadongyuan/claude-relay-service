@@ -17,7 +17,8 @@ const ACCOUNT_TYPE_CONFIG = {
   'azure-openai': { prefix: 'azure_openai:account:' },
   gemini: { prefix: 'gemini_account:' },
   'gemini-api': { prefix: 'gemini_api_account:' },
-  droid: { prefix: 'droid:account:' }
+  droid: { prefix: 'droid:account:' },
+  kiro: { prefix: 'kiro:account:' }
 }
 
 const ACCOUNT_TYPE_PRIORITY = [
@@ -28,7 +29,8 @@ const ACCOUNT_TYPE_PRIORITY = [
   'claude-console',
   'gemini',
   'gemini-api',
-  'droid'
+  'droid',
+  'kiro'
 ]
 
 const ACCOUNT_CATEGORY_MAP = {
@@ -39,7 +41,8 @@ const ACCOUNT_CATEGORY_MAP = {
   'azure-openai': 'openai',
   gemini: 'gemini',
   'gemini-api': 'gemini',
-  droid: 'droid'
+  droid: 'droid',
+  kiro: 'kiro'
 }
 
 /**
@@ -1756,7 +1759,8 @@ class ApiKeyService {
             0, // ephemeral5mTokens - recordUsage 不含详细缓存数据
             0, // ephemeral1hTokens - recordUsage 不含详细缓存数据
             model,
-            isLongContextRequest
+            isLongContextRequest,
+            accountType
           )
           logger.database(
             `📊 Recorded account usage: ${accountId} - ${totalTokens} tokens (API Key: ${keyId})`
@@ -2016,7 +2020,8 @@ class ApiKeyService {
             ephemeral5mTokens,
             ephemeral1hTokens,
             model,
-            costInfo.isLongContextRequest || false
+            costInfo.isLongContextRequest || false,
+            accountType
           )
           logger.database(
             `📊 Recorded account usage: ${accountId} - ${totalTokens} tokens (API Key: ${keyId})`
@@ -2154,7 +2159,8 @@ class ApiKeyService {
       costBreakdown: usageRecord.costBreakdown || null,
       realCostBreakdown: usageRecord.realCostBreakdown || usageRecord.costBreakdown || null,
       isLongContextRequest:
-        usageRecord.isLongContext === true || usageRecord.isLongContextRequest === true
+        usageRecord.isLongContext === true || usageRecord.isLongContextRequest === true,
+      providerAudit: requestMeta?.providerAudit || usageRecord.providerAudit || null
     })
   }
 

@@ -9,6 +9,7 @@ const openaiAccountService = require('../../services/account/openaiAccountServic
 const openaiResponsesAccountService = require('../../services/account/openaiResponsesAccountService')
 const droidAccountService = require('../../services/account/droidAccountService')
 const bedrockAccountService = require('../../services/account/bedrockAccountService')
+const kiroAccountService = require('../../services/account/kiroAccountService')
 const redis = require('../../models/redis')
 const { authenticateAdmin } = require('../../middleware/auth')
 const logger = require('../../utils/logger')
@@ -114,7 +115,117 @@ const accountTypeNames = {
   'gemini-api': 'Gemini API',
   droid: 'Droid',
   bedrock: 'AWS Bedrock',
+  kiro: 'Kiro',
   unknown: '未知渠道'
+}
+
+function getInternalAccountUsageIds(accountId, accountType = null) {
+  if (typeof redis.getAccountUsageIdCandidates === 'function') {
+    return redis.getAccountUsageIdCandidates(accountId, accountType)
+  }
+
+  return accountId ? [String(accountId)] : []
+}
+
+function parseInternalAccountUsageId(usageId) {
+  if (typeof redis.parseAccountUsageId === 'function') {
+    return redis.parseAccountUsageId(usageId)
+  }
+
+  return { accountId: usageId, accountType: null, internalId: usageId }
+}
+
+function parseAccountUsageModelKey(key, granularity) {
+  if (typeof key !== 'string' || !granularity) {
+    return null
+  }
+
+  const patterns = {
+    daily: /^account_usage:model:daily:([^:]+):(.+):(\d{4}-\d{2}-\d{2})$/,
+    hourly: /^account_usage:model:hourly:([^:]+):(.+):(\d{4}-\d{2}-\d{2}:\d{2})$/
+  }
+
+  const match = patterns[granularity]?.exec(key)
+  if (!match) {
+    return null
+  }
+
+  return {
+    usageAccountId: match[1],
+    model: match[2],
+    bucket: match[3],
+    key
+  }
+}
+
+function mergeNumericUsageHashes(...hashes) {
+  const merged = {}
+
+  for (const hash of hashes) {
+    if (!hash || typeof hash !== 'object') {
+      continue
+    }
+
+    for (const [key, value] of Object.entries(hash)) {
+      const numericValue = Number(value)
+      if (Number.isFinite(numericValue)) {
+        merged[key] = String((Number(merged[key]) || 0) + numericValue)
+      } else if (merged[key] === undefined || merged[key] === null || merged[key] === '') {
+        merged[key] = value
+      }
+    }
+  }
+
+  return merged
+}
+
+function buildPublicTrendAccountKey(accountId, accountType, duplicateCounts = new Map()) {
+  const normalizedId = accountId ? String(accountId) : ''
+  const normalizedType = accountType ? String(accountType) : null
+
+  if (!normalizedId) {
+    return normalizedType ? `${normalizedType}|unknown` : 'unknown'
+  }
+
+  if (!normalizedType || (duplicateCounts.get(normalizedId) || 0) <= 1) {
+    return normalizedId
+  }
+
+  return `${normalizedType}|${normalizedId}`
+}
+
+function buildTrendAccountIdentity(accountInfo, usageAccountId, duplicateCounts = new Map()) {
+  const parsedUsageId = parseInternalAccountUsageId(usageAccountId)
+  const accountId = accountInfo?.publicId || parsedUsageId.accountId || usageAccountId
+  const accountType =
+    accountInfo?.accountType || accountInfo?.platform || parsedUsageId.accountType || null
+  const platform = accountInfo?.platform || accountType || null
+  const publicKey =
+    accountInfo?.publicKey || buildPublicTrendAccountKey(accountId, accountType, duplicateCounts)
+
+  return {
+    publicKey,
+    accountId,
+    accountType,
+    platform
+  }
+}
+
+async function getKiroPublicAccount(accountId) {
+  if (typeof kiroAccountService.getPublicAccount === 'function') {
+    return kiroAccountService.getPublicAccount(accountId)
+  }
+
+  const rawAccount = await kiroAccountService.getAccount(accountId)
+  if (!rawAccount) {
+    return null
+  }
+
+  if (typeof kiroAccountService.toPublicAccount === 'function') {
+    return kiroAccountService.toPublicAccount(rawAccount)
+  }
+
+  return rawAccount
 }
 
 const resolveAccountByPlatform = async (accountId, platform) => {
@@ -130,6 +241,17 @@ const resolveAccountByPlatform = async (accountId, platform) => {
     bedrock: bedrockAccountService
   }
 
+  if (platform === 'kiro') {
+    try {
+      const account = await getKiroPublicAccount(accountId)
+      if (account) {
+        return { ...account, platform: 'kiro' }
+      }
+    } catch (error) {
+      logger.debug(`⚠️ Failed to get account ${accountId} from kiro: ${error.message}`)
+    }
+  }
+
   if (platform && serviceMap[platform]) {
     try {
       const account = await serviceMap[platform].getAccount(accountId)
@@ -139,6 +261,15 @@ const resolveAccountByPlatform = async (accountId, platform) => {
     } catch (error) {
       logger.debug(`⚠️ Failed to get account ${accountId} from ${platform}: ${error.message}`)
     }
+  }
+
+  try {
+    const kiroAccount = await getKiroPublicAccount(accountId)
+    if (kiroAccount) {
+      return { ...kiroAccount, platform: 'kiro' }
+    }
+  } catch (error) {
+    logger.debug(`⚠️ Failed to get account ${accountId} from kiro: ${error.message}`)
   }
 
   for (const [platformName, service] of Object.entries(serviceMap)) {
@@ -153,6 +284,26 @@ const resolveAccountByPlatform = async (accountId, platform) => {
   }
 
   return null
+}
+
+function deriveResolvedAccountStatus(account = {}) {
+  if (
+    account?.statusDetail &&
+    typeof account.statusDetail === 'object' &&
+    account.statusDetail.state
+  ) {
+    return account.statusDetail.state
+  }
+
+  if (account?.isActive === false || account?.isActive === 'false') {
+    return 'disabled'
+  }
+
+  if (typeof account?.status === 'string' && account.status.trim() !== '') {
+    return account.status
+  }
+
+  return account?.isActive ?? null
 }
 
 const getApiKeyName = async (keyId) => {
@@ -203,10 +354,11 @@ router.get('/accounts/usage-stats', authenticateAdmin, async (req, res) => {
 router.get('/accounts/:accountId/usage-stats', authenticateAdmin, async (req, res) => {
   try {
     const { accountId } = req.params
-    const accountStats = await redis.getAccountUsageStats(accountId)
+    const { platform = null } = req.query
+    const accountStats = await redis.getAccountUsageStats(accountId, platform || null)
 
     // 获取账户基本信息
-    const accountData = await claudeAccountService.getAccount(accountId)
+    const accountData = await resolveAccountByPlatform(accountId, platform)
     if (!accountData) {
       return res.status(404).json({
         success: false,
@@ -221,9 +373,11 @@ router.get('/accounts/:accountId/usage-stats', authenticateAdmin, async (req, re
         accountInfo: {
           name: accountData.name,
           email: accountData.email,
-          status: accountData.status,
+          status: deriveResolvedAccountStatus(accountData),
+          statusDetail: accountData.statusDetail || null,
           isActive: accountData.isActive,
-          createdAt: accountData.createdAt
+          createdAt: accountData.createdAt,
+          platform: accountData.platform || platform || 'unknown'
         }
       },
       timestamp: new Date().toISOString()
@@ -252,7 +406,8 @@ router.get('/accounts/:accountId/usage-history', authenticateAdmin, async (req, 
       'gemini',
       'gemini-api',
       'droid',
-      'bedrock'
+      'bedrock',
+      'kiro'
     ]
     if (!allowedPlatforms.includes(platform)) {
       return res.status(400).json({
@@ -266,7 +421,11 @@ router.get('/accounts/:accountId/usage-history', authenticateAdmin, async (req, 
       'openai-responses': 'openai-responses',
       'gemini-api': 'gemini-api',
       droid: 'droid',
-      bedrock: 'bedrock'
+      bedrock: 'bedrock',
+      kiro: 'kiro',
+      claude: 'claude',
+      'claude-console': 'claude-console',
+      gemini: 'gemini'
     }
 
     const fallbackModelMap = {
@@ -277,7 +436,8 @@ router.get('/accounts/:accountId/usage-history', authenticateAdmin, async (req, 
       gemini: 'gemini-1.5-flash',
       'gemini-api': 'gemini-2.0-flash',
       droid: 'unknown',
-      bedrock: 'us.anthropic.claude-3-5-sonnet-20241022-v2:0'
+      bedrock: 'us.anthropic.claude-3-5-sonnet-20241022-v2:0',
+      kiro: 'kiro-claude-sonnet-4-5'
     }
 
     // 获取账户信息以获取创建时间
@@ -313,6 +473,9 @@ router.get('/accounts/:accountId/usage-history', authenticateAdmin, async (req, 
           accountData = result?.success ? result.data : null
           break
         }
+        case 'kiro':
+          accountData = await getKiroPublicAccount(accountId)
+          break
       }
 
       if (accountData && accountData.createdAt) {
@@ -322,14 +485,13 @@ router.get('/accounts/:accountId/usage-history', authenticateAdmin, async (req, 
       logger.warn(`Failed to get account data for avgDailyCost calculation: ${error.message}`)
     }
 
+    const usageAccountType = accountTypeMap[platform] || platform || null
+    const usageAccountIds = getInternalAccountUsageIds(accountId, usageAccountType)
     const fallbackModel = fallbackModelMap[platform] || 'unknown'
     const daysCount = Math.min(Math.max(parseInt(days, 10) || 30, 1), 60)
 
     // 获取概览统计数据
-    const accountUsageStats = await redis.getAccountUsageStats(
-      accountId,
-      accountTypeMap[platform] || null
-    )
+    const accountUsageStats = await redis.getAccountUsageStats(accountId, usageAccountType)
 
     const history = []
     let totalCost = 0
@@ -340,40 +502,43 @@ router.get('/accounts/:accountId/usage-history', authenticateAdmin, async (req, 
     let highestRequestDay = null
 
     const sumModelCostsForDay = async (dateKey) => {
-      const modelPattern = `account_usage:model:daily:${accountId}:*:${dateKey}`
-      const modelResults = await redis.scanAndGetAllChunked(modelPattern)
       let summedCost = 0
 
-      if (modelResults.length === 0) {
-        return summedCost
-      }
+      for (const usageAccountId of usageAccountIds) {
+        const modelPattern = `account_usage:model:daily:${usageAccountId}:*:${dateKey}`
+        const modelResults = await redis.scanAndGetAllChunked(modelPattern)
 
-      for (const { key: modelKey, data: modelData } of modelResults) {
-        const modelParts = modelKey.split(':')
-        const modelName = modelParts[4] || 'unknown'
-        if (!modelData || Object.keys(modelData).length === 0) {
+        if (modelResults.length === 0) {
           continue
         }
 
-        const usage = {
-          input_tokens: parseInt(modelData.inputTokens) || 0,
-          output_tokens: parseInt(modelData.outputTokens) || 0,
-          cache_creation_input_tokens: parseInt(modelData.cacheCreateTokens) || 0,
-          cache_read_input_tokens: parseInt(modelData.cacheReadTokens) || 0
-        }
-
-        // 如果有 ephemeral 5m/1h 拆分数据，添加 cache_creation 子对象以实现精确计费
-        const eph5m = parseInt(modelData.ephemeral5mTokens) || 0
-        const eph1h = parseInt(modelData.ephemeral1hTokens) || 0
-        if (eph5m > 0 || eph1h > 0) {
-          usage.cache_creation = {
-            ephemeral_5m_input_tokens: eph5m,
-            ephemeral_1h_input_tokens: eph1h
+        for (const { key: modelKey, data: modelData } of modelResults) {
+          const parsedModelKey = parseAccountUsageModelKey(modelKey, 'daily')
+          const modelName = parsedModelKey?.model || 'unknown'
+          if (!modelData || Object.keys(modelData).length === 0) {
+            continue
           }
-        }
 
-        const costResult = CostCalculator.calculateCost(usage, modelName)
-        summedCost += costResult.costs.total
+          const usage = {
+            input_tokens: parseInt(modelData.inputTokens) || 0,
+            output_tokens: parseInt(modelData.outputTokens) || 0,
+            cache_creation_input_tokens: parseInt(modelData.cacheCreateTokens) || 0,
+            cache_read_input_tokens: parseInt(modelData.cacheReadTokens) || 0
+          }
+
+          // 如果有 ephemeral 5m/1h 拆分数据，添加 cache_creation 子对象以实现精确计费
+          const eph5m = parseInt(modelData.ephemeral5mTokens) || 0
+          const eph1h = parseInt(modelData.ephemeral1hTokens) || 0
+          if (eph5m > 0 || eph1h > 0) {
+            usage.cache_creation = {
+              ephemeral_5m_input_tokens: eph5m,
+              ephemeral_1h_input_tokens: eph1h
+            }
+          }
+
+          const costResult = CostCalculator.calculateCost(usage, modelName)
+          summedCost += costResult.costs.total
+        }
       }
 
       return summedCost
@@ -392,8 +557,13 @@ router.get('/accounts/:accountId/usage-history', authenticateAdmin, async (req, 
       const label = `${monthLabel}/${dayLabel}`
 
       const client = redis.getClientSafe()
-      const dailyKey = `account_usage:daily:${accountId}:${dateKey}`
-      const dailyData = await client.hgetall(dailyKey)
+      const dailyData = mergeNumericUsageHashes(
+        ...(await Promise.all(
+          usageAccountIds.map((usageAccountId) =>
+            client.hgetall(`account_usage:daily:${usageAccountId}:${dateKey}`)
+          )
+        ))
+      )
 
       const inputTokens = parseInt(dailyData?.inputTokens) || 0
       const outputTokens = parseInt(dailyData?.outputTokens) || 0
@@ -482,6 +652,13 @@ router.get('/accounts/:accountId/usage-history', authenticateAdmin, async (req, 
       success: true,
       data: {
         history,
+        accountInfo: {
+          id: accountId,
+          name: accountData?.name || accountData?.email || accountId,
+          platform: accountData?.platform || platform || 'unknown',
+          status: deriveResolvedAccountStatus(accountData),
+          statusDetail: accountData?.statusDetail || null
+        },
         summary: {
           days: daysCount,
           actualDaysUsed: actualDaysForAvg, // 实际使用的天数（用于计算日均值）
@@ -1235,7 +1412,7 @@ router.get('/account-usage-trend', authenticateAdmin, async (req, res) => {
   try {
     const { granularity = 'day', group = 'claude', days = 7, startDate, endDate } = req.query
 
-    const allowedGroups = ['claude', 'openai', 'gemini', 'droid', 'bedrock']
+    const allowedGroups = ['claude', 'openai', 'gemini', 'droid', 'bedrock', 'kiro']
     if (!allowedGroups.includes(group)) {
       return res.status(400).json({
         success: false,
@@ -1248,7 +1425,8 @@ router.get('/account-usage-trend', authenticateAdmin, async (req, res) => {
       openai: 'OpenAI账户',
       gemini: 'Gemini账户',
       droid: 'Droid账户',
-      bedrock: 'Bedrock账户'
+      bedrock: 'Bedrock账户',
+      kiro: 'Kiro账户'
     }
 
     // 拉取各平台账号列表
@@ -1354,6 +1532,17 @@ router.get('/account-usage-trend', authenticateAdmin, async (req, res) => {
           platform: 'bedrock'
         }
       })
+    } else if (group === 'kiro') {
+      const kiroAccounts = await kiroAccountService.getAllAccounts()
+      accounts = kiroAccounts.map((account) => {
+        const id = String(account.id || '')
+        const shortId = id ? id.slice(0, 8) : '未知'
+        return {
+          id,
+          name: account.name || `Kiro账号 ${shortId}`,
+          platform: 'kiro'
+        }
+      })
     }
 
     if (!accounts || accounts.length === 0) {
@@ -1368,20 +1557,44 @@ router.get('/account-usage-trend', authenticateAdmin, async (req, res) => {
       })
     }
 
+    const duplicatePublicIdCounts = accounts.reduce((counts, account) => {
+      const id = String(account.id || '')
+      if (id) {
+        counts.set(id, (counts.get(id) || 0) + 1)
+      }
+      return counts
+    }, new Map())
+
     const accountMap = new Map()
     const accountIdSet = new Set()
     for (const account of accounts) {
-      accountMap.set(account.id, {
-        name: account.name,
-        platform: account.platform
-      })
-      accountIdSet.add(account.id)
+      const publicId = String(account.id || '')
+      const accountType = account.platform || null
+      const publicKey = buildPublicTrendAccountKey(publicId, accountType, duplicatePublicIdCounts)
+
+      const allowLegacyBareId = (duplicatePublicIdCounts.get(publicId) || 0) <= 1
+
+      for (const usageAccountId of getInternalAccountUsageIds(publicId, accountType)) {
+        if (!allowLegacyBareId && usageAccountId === publicId) {
+          continue
+        }
+
+        accountMap.set(usageAccountId, {
+          name: account.name,
+          platform: account.platform,
+          accountType,
+          publicId,
+          publicKey
+        })
+        accountIdSet.add(usageAccountId)
+      }
     }
 
     const fallbackModelByGroup = {
       claude: 'claude-3-5-sonnet-20241022',
       openai: 'gpt-4o-mini-2024-07-18',
-      gemini: 'gemini-1.5-flash'
+      gemini: 'gemini-1.5-flash',
+      kiro: 'kiro-claude-sonnet-4-5'
     }
     const fallbackModel = fallbackModelByGroup[group] || 'unknown'
 
@@ -1471,11 +1684,9 @@ router.get('/account-usage-trend', authenticateAdmin, async (req, res) => {
         }
       }
       for (const key of modelDataMap.keys()) {
-        const match = key.match(/account_usage:model:hourly:(.+?):.+?:(\d{4}-\d{2}-\d{2}:\d{2})/)
-        if (match) {
-          const accountId = match[1]
-          const hourKey = match[2]
-          const mapKey = `${accountId}:${hourKey}`
+        const parsedModelKey = parseAccountUsageModelKey(key, 'hourly')
+        if (parsedModelKey) {
+          const mapKey = `${parsedModelKey.usageAccountId}:${parsedModelKey.bucket}`
           if (!modelKeysByHour.has(mapKey)) {
             modelKeysByHour.set(mapKey, [])
           }
@@ -1499,8 +1710,8 @@ router.get('/account-usage-trend', authenticateAdmin, async (req, res) => {
             continue
           }
 
-          const accountId = match[1]
-          if (!accountIdSet.has(accountId)) {
+          const usageAccountId = match[1]
+          if (!accountIdSet.has(usageAccountId)) {
             continue
           }
 
@@ -1520,19 +1731,19 @@ router.get('/account-usage-trend', authenticateAdmin, async (req, res) => {
 
           // 计算模型费用（从预加载的数据中）
           let cost = 0
-          const modelKeys = modelKeysByHour.get(`${accountId}:${hourInfo.hourKey}`) || []
+          const modelKeys = modelKeysByHour.get(`${usageAccountId}:${hourInfo.hourKey}`) || []
           for (const modelKey of modelKeys) {
             const modelData = modelDataMap.get(modelKey)
             if (!modelData) {
               continue
             }
 
-            const parts = modelKey.split(':')
-            if (parts.length < 5) {
+            const parsedModelKey = parseAccountUsageModelKey(modelKey, 'hourly')
+            if (!parsedModelKey) {
               continue
             }
 
-            const modelName = parts[4]
+            const modelName = parsedModelKey.model
             const usage = {
               input_tokens: parseInt(modelData.inputTokens) || 0,
               output_tokens: parseInt(modelData.outputTokens) || 0,
@@ -1575,16 +1786,31 @@ router.get('/account-usage-trend', authenticateAdmin, async (req, res) => {
           }
 
           const formattedCost = CostCalculator.formatCost(cost)
-          const accountInfo = accountMap.get(accountId)
+          const accountInfo = accountMap.get(usageAccountId)
+          const identity = buildTrendAccountIdentity(
+            accountInfo,
+            usageAccountId,
+            duplicatePublicIdCounts
+          )
 
-          hourData.accounts[accountId] = {
-            name: accountInfo ? accountInfo.name : `账号 ${accountId.slice(0, 8)}`,
+          const displayName = accountInfo
+            ? accountInfo.name
+            : `账号 ${identity.accountId.slice(0, 8)}`
+
+          hourData.accounts[identity.publicKey] = {
+            accountId: identity.accountId,
+            accountType: identity.accountType,
+            platform: identity.platform,
+            name: displayName,
             cost,
             formattedCost,
             requests
           }
 
-          accountCostTotals.set(accountId, (accountCostTotals.get(accountId) || 0) + cost)
+          accountCostTotals.set(
+            identity.publicKey,
+            (accountCostTotals.get(identity.publicKey) || 0) + cost
+          )
         }
 
         trendData.push(hourData)
@@ -1649,11 +1875,9 @@ router.get('/account-usage-trend', authenticateAdmin, async (req, res) => {
         }
       }
       for (const key of modelDataMap.keys()) {
-        const match = key.match(/account_usage:model:daily:(.+?):.+?:(\d{4}-\d{2}-\d{2})/)
-        if (match) {
-          const accountId = match[1]
-          const dateStr = match[2]
-          const mapKey = `${accountId}:${dateStr}`
+        const parsedModelKey = parseAccountUsageModelKey(key, 'daily')
+        if (parsedModelKey) {
+          const mapKey = `${parsedModelKey.usageAccountId}:${parsedModelKey.bucket}`
           if (!modelKeysByDate.has(mapKey)) {
             modelKeysByDate.set(mapKey, [])
           }
@@ -1676,8 +1900,8 @@ router.get('/account-usage-trend', authenticateAdmin, async (req, res) => {
             continue
           }
 
-          const accountId = match[1]
-          if (!accountIdSet.has(accountId)) {
+          const usageAccountId = match[1]
+          if (!accountIdSet.has(usageAccountId)) {
             continue
           }
 
@@ -1697,19 +1921,19 @@ router.get('/account-usage-trend', authenticateAdmin, async (req, res) => {
 
           // 计算模型费用（从预加载的数据中）
           let cost = 0
-          const modelKeys = modelKeysByDate.get(`${accountId}:${dayInfo.dateStr}`) || []
+          const modelKeys = modelKeysByDate.get(`${usageAccountId}:${dayInfo.dateStr}`) || []
           for (const modelKey of modelKeys) {
             const modelData = modelDataMap.get(modelKey)
             if (!modelData) {
               continue
             }
 
-            const parts = modelKey.split(':')
-            if (parts.length < 5) {
+            const parsedModelKey = parseAccountUsageModelKey(modelKey, 'daily')
+            if (!parsedModelKey) {
               continue
             }
 
-            const modelName = parts[4]
+            const modelName = parsedModelKey.model
             const usage = {
               input_tokens: parseInt(modelData.inputTokens) || 0,
               output_tokens: parseInt(modelData.outputTokens) || 0,
@@ -1752,16 +1976,31 @@ router.get('/account-usage-trend', authenticateAdmin, async (req, res) => {
           }
 
           const formattedCost = CostCalculator.formatCost(cost)
-          const accountInfo = accountMap.get(accountId)
+          const accountInfo = accountMap.get(usageAccountId)
+          const identity = buildTrendAccountIdentity(
+            accountInfo,
+            usageAccountId,
+            duplicatePublicIdCounts
+          )
 
-          dayData.accounts[accountId] = {
-            name: accountInfo ? accountInfo.name : `账号 ${accountId.slice(0, 8)}`,
+          const displayName = accountInfo
+            ? accountInfo.name
+            : `账号 ${identity.accountId.slice(0, 8)}`
+
+          dayData.accounts[identity.publicKey] = {
+            accountId: identity.accountId,
+            accountType: identity.accountType,
+            platform: identity.platform,
+            name: displayName,
             cost,
             formattedCost,
             requests
           }
 
-          accountCostTotals.set(accountId, (accountCostTotals.get(accountId) || 0) + cost)
+          accountCostTotals.set(
+            identity.publicKey,
+            (accountCostTotals.get(identity.publicKey) || 0) + cost
+          )
         }
 
         trendData.push(dayData)
@@ -1777,7 +2016,7 @@ router.get('/account-usage-trend', authenticateAdmin, async (req, res) => {
     const topAccounts = Array.from(accountCostTotals.entries())
       .sort((a, b) => b[1] - a[1])
       .slice(0, 20)
-      .map(([accountId]) => accountId)
+      .map(([publicKey]) => publicKey)
 
     return res.json({
       success: true,
@@ -2728,7 +2967,11 @@ router.get('/api-keys/:keyId/usage-records', authenticateAdmin, async (req, res)
       { type: 'openai-responses', getter: (id) => openaiResponsesAccountService.getAccount(id) },
       { type: 'gemini', getter: (id) => geminiAccountService.getAccount(id) },
       { type: 'gemini-api', getter: (id) => geminiApiAccountService.getAccount(id) },
-      { type: 'droid', getter: (id) => droidAccountService.getAccount(id) }
+      { type: 'droid', getter: (id) => droidAccountService.getAccount(id) },
+      {
+        type: 'kiro',
+        getter: (id) => getKiroPublicAccount(id)
+      }
     ]
 
     const accountCache = new Map()
@@ -2759,7 +3002,8 @@ router.get('/api-keys/:keyId/usage-records', authenticateAdmin, async (req, res)
               id,
               name: account.name || account.email || id,
               type: service.type,
-              status: account.status || account.isActive
+              status: deriveResolvedAccountStatus(account),
+              statusDetail: account.statusDetail || null
             }
             accountCache.set(cacheKey, info)
             return info
@@ -2929,6 +3173,7 @@ router.get('/api-keys/:keyId/usage-records', authenticateAdmin, async (req, res)
         accountId: record.accountId || null,
         accountName: accountInfo?.name || null,
         accountStatus: accountInfo?.status ?? null,
+        accountStatusDetail: accountInfo?.statusDetail || null,
         accountType: resolvedAccountType,
         accountTypeName: accountTypeNames[resolvedAccountType] || '未知渠道',
         inputTokens: usage.input_tokens,
@@ -3152,6 +3397,11 @@ router.get('/accounts/:accountId/usage-records', authenticateAdmin, async (req, 
           if (record.accountId !== accountId) {
             continue
           }
+          if (accountInfo.platform) {
+            if (!record.accountType || record.accountType !== accountInfo.platform) {
+              continue
+            }
+          }
           if (!withinRange(record)) {
             continue
           }
@@ -3257,6 +3507,8 @@ router.get('/accounts/:accountId/usage-records', authenticateAdmin, async (req, 
         apiKeyName: record.apiKeyName,
         accountId,
         accountName: accountInfo.name || accountInfo.email || accountId,
+        accountStatus: deriveResolvedAccountStatus(accountInfo),
+        accountStatusDetail: accountInfo.statusDetail || null,
         accountType: record.accountType,
         accountTypeName: accountTypeNames[record.accountType] || '未知渠道',
         inputTokens: usage.input_tokens,
@@ -3307,7 +3559,8 @@ router.get('/accounts/:accountId/usage-records', authenticateAdmin, async (req, 
           id: accountId,
           name: accountInfo.name || accountInfo.email || accountId,
           platform: accountInfo.platform || platform || 'unknown',
-          status: accountInfo.status ?? accountInfo.isActive ?? null
+          status: deriveResolvedAccountStatus(accountInfo),
+          statusDetail: accountInfo.statusDetail || null
         },
         summary: {
           ...summary,

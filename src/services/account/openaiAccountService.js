@@ -15,6 +15,7 @@ const {
 } = require('../../utils/tokenRefreshLogger')
 const tokenRefreshService = require('../tokenRefreshService')
 const { createEncryptor } = require('../../utils/commonHelper')
+const { setDetachedInterval } = require('../../utils/timerHelper')
 
 // 使用 commonHelper 的加密器
 const encryptor = createEncryptor('openai-account-salt')
@@ -26,7 +27,7 @@ const SHARED_OPENAI_ACCOUNTS_KEY = 'shared_openai_accounts'
 const ACCOUNT_SESSION_MAPPING_PREFIX = 'openai_session_account_mapping:'
 
 // 🧹 定期清理缓存（每10分钟）
-setInterval(
+setDetachedInterval(
   () => {
     encryptor.clearCache()
     logger.info('🧹 OpenAI decrypt cache cleanup completed', encryptor.getStats())

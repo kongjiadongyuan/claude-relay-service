@@ -23,14 +23,15 @@ describe('kiroOidcClient', () => {
       region: 'eu-west-1',
       clientId: 'client-123',
       redirectUri: 'https://example.test/callback',
-      scopes:
-        'codewhisperer:completions,codewhisperer:analysis,codewhisperer:conversations',
+      scopes: 'codewhisperer:completions,codewhisperer:analysis,codewhisperer:conversations',
       state: 'state-abc',
       codeChallenge: 'challenge-xyz'
     })
 
     const parsedUrl = new URL(authorizationUrl)
-    expect(`${parsedUrl.origin}${parsedUrl.pathname}`).toBe('https://oidc.eu-west-1.amazonaws.com/authorize')
+    expect(`${parsedUrl.origin}${parsedUrl.pathname}`).toBe(
+      'https://oidc.eu-west-1.amazonaws.com/authorize'
+    )
     expect(parsedUrl.searchParams.get('response_type')).toBe('code')
     expect(parsedUrl.searchParams.get('client_id')).toBe('client-123')
     expect(parsedUrl.searchParams.get('redirect_uri')).toBe('https://example.test/callback')
@@ -66,7 +67,7 @@ describe('kiroOidcClient', () => {
     expect(axios.post).toHaveBeenCalledWith(
       'https://oidc.eu-west-1.amazonaws.com/client/register',
       {
-        clientName: 'KiroIDE device client',
+        clientName: 'Kiro IDE',
         clientType: 'public',
         scopes: [
           'codewhisperer:completions',
@@ -96,7 +97,7 @@ describe('kiroOidcClient', () => {
     expect(axios.post).toHaveBeenCalledWith(
       'https://oidc.eu-west-1.amazonaws.com/client/register',
       {
-        clientName: 'KiroIDE auth code client',
+        clientName: 'Kiro IDE',
         clientType: 'public',
         scopes: [
           'codewhisperer:completions',
@@ -168,7 +169,16 @@ describe('kiroOidcClient', () => {
 
     const firstCallConfig = axios.post.mock.calls[0][2]
     expect(firstCallConfig.timeout).toBe(30000)
-    expect(firstCallConfig.headers).toEqual(buildOidcHeaders())
+    const expectedHeaders = buildOidcHeaders()
+    expect(firstCallConfig.headers).toEqual(
+      expect.objectContaining({
+        'Content-Type': 'application/json',
+        'amz-sdk-request': expectedHeaders['amz-sdk-request'],
+        'amz-sdk-invocation-id': expect.any(String)
+      })
+    )
+    expect(firstCallConfig.headers['x-amz-user-agent']).toBe(expectedHeaders['x-amz-user-agent'])
+    expect(firstCallConfig.headers['User-Agent']).toBe(expectedHeaders['User-Agent'])
     expect(firstCallConfig.validateStatus(200)).toBe(true)
     expect(firstCallConfig.validateStatus(400)).toBe(true)
 
@@ -219,5 +229,23 @@ describe('kiroOidcClient', () => {
         deviceCode: 'device-code-4'
       })
     ).rejects.toMatchObject({ statusCode: 200 })
+  })
+
+  test('buildOidcHeaders emits reference-style fingerprinted OIDC headers', () => {
+    const headers = buildOidcHeaders({
+      invocationId: '00000000-0000-4000-8000-000000000000'
+    })
+
+    expect(headers).toEqual(
+      expect.objectContaining({
+        'Content-Type': 'application/json',
+        'amz-sdk-request': 'attempt=1; max=4',
+        'amz-sdk-invocation-id': '00000000-0000-4000-8000-000000000000'
+      })
+    )
+    expect(headers['x-amz-user-agent']).toMatch(/^aws-sdk-js\/3\.\d+\.\d+ KiroIDE$/)
+    expect(headers['User-Agent']).toMatch(
+      /^aws-sdk-js\/3\.\d+\.\d+ ua\/2\.1 os\/(darwin|windows|linux)#[^ ]+ lang\/js md\/nodejs#[^ ]+ api\/sso-oidc#3\.\d+\.\d+ m\/E KiroIDE$/
+    )
   })
 })

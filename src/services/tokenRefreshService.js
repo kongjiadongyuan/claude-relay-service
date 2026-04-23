@@ -16,7 +16,7 @@ class TokenRefreshService {
    * 获取分布式锁
    * 使用唯一标识符作为值，避免误释放其他进程的锁
    */
-  async acquireLock(lockKey) {
+  async acquireLock(lockKey, { strict = false } = {}) {
     try {
       const client = redis.getClientSafe()
       const lockId = uuidv4()
@@ -30,6 +30,9 @@ class TokenRefreshService {
       return false
     } catch (error) {
       logger.error(`Failed to acquire lock ${lockKey}:`, error)
+      if (strict) {
+        throw error
+      }
       return false
     }
   }
@@ -70,15 +73,23 @@ class TokenRefreshService {
     }
   }
 
+  buildRefreshLockKey(accountId, platform = 'claude') {
+    if (platform === 'kiro') {
+      return `kiro:refresh_lock:${accountId}`
+    }
+
+    return `token_refresh_lock:${platform}:${accountId}`
+  }
+
   /**
    * 获取刷新锁
    * @param {string} accountId - 账户ID
    * @param {string} platform - 平台类型 (claude/gemini)
    * @returns {Promise<boolean>} 是否成功获取锁
    */
-  async acquireRefreshLock(accountId, platform = 'claude') {
-    const lockKey = `token_refresh_lock:${platform}:${accountId}`
-    return await this.acquireLock(lockKey)
+  async acquireRefreshLock(accountId, platform = 'claude', options = {}) {
+    const lockKey = this.buildRefreshLockKey(accountId, platform)
+    return await this.acquireLock(lockKey, options)
   }
 
   /**
@@ -87,7 +98,7 @@ class TokenRefreshService {
    * @param {string} platform - 平台类型 (claude/gemini)
    */
   async releaseRefreshLock(accountId, platform = 'claude') {
-    const lockKey = `token_refresh_lock:${platform}:${accountId}`
+    const lockKey = this.buildRefreshLockKey(accountId, platform)
     await this.releaseLock(lockKey)
   }
 
@@ -98,7 +109,7 @@ class TokenRefreshService {
    * @returns {Promise<boolean>} 锁是否存在
    */
   async isRefreshLocked(accountId, platform = 'claude') {
-    const lockKey = `token_refresh_lock:${platform}:${accountId}`
+    const lockKey = this.buildRefreshLockKey(accountId, platform)
     try {
       const client = redis.getClientSafe()
       const exists = await client.exists(lockKey)
@@ -116,7 +127,7 @@ class TokenRefreshService {
    * @returns {Promise<number>} 剩余秒数，-1表示锁不存在
    */
   async getLockTTL(accountId, platform = 'claude') {
-    const lockKey = `token_refresh_lock:${platform}:${accountId}`
+    const lockKey = this.buildRefreshLockKey(accountId, platform)
     try {
       const client = redis.getClientSafe()
       const ttl = await client.ttl(lockKey)

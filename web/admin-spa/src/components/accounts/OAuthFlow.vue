@@ -779,6 +779,166 @@
       </div>
     </div>
 
+    <!-- Kiro Native 登录流程 -->
+    <div v-else-if="platform === 'kiro'">
+      <div
+        class="rounded-lg border border-lime-200 bg-lime-50 p-6 dark:border-lime-700 dark:bg-lime-900/30"
+      >
+        <div class="flex items-start gap-4">
+          <div
+            class="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg bg-lime-500"
+          >
+            <i class="fas fa-seedling text-white" />
+          </div>
+          <div class="flex-1">
+            <h4 class="mb-3 font-semibold text-lime-900 dark:text-lime-200">Kiro 原生登录</h4>
+            <p class="mb-4 text-sm text-lime-800 dark:text-lime-300">
+              当前接入方式：<span class="font-semibold">{{ kiroAuthMethodLabel }}</span>
+            </p>
+
+            <div class="space-y-4">
+              <div
+                class="rounded-lg border border-lime-300 bg-white/80 p-4 dark:border-lime-600 dark:bg-gray-800/80"
+              >
+                <div class="flex items-start gap-3">
+                  <div
+                    class="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full bg-lime-600 text-xs font-bold text-white"
+                  >
+                    1
+                  </div>
+                  <div class="flex-1">
+                    <p class="mb-2 font-medium text-lime-900 dark:text-lime-200">创建登录会话</p>
+                    <p class="mb-3 text-sm text-lime-700 dark:text-lime-300">
+                      先向后端申请一个 Kiro
+                      原生登录会话；系统会返回真实授权地址，并在授权完成后自动轮询会话状态。
+                    </p>
+                    <div
+                      class="flex flex-wrap items-center gap-2 text-xs text-gray-600 dark:text-gray-300"
+                    >
+                      <span
+                        class="rounded-full bg-lime-100 px-2.5 py-1 font-medium text-lime-700 dark:bg-lime-900/30 dark:text-lime-300"
+                      >
+                        {{ kiroAuthMethodLabel }}
+                      </span>
+                      <span
+                        v-if="props.authConfig?.region"
+                        class="rounded-full bg-gray-100 px-2.5 py-1 dark:bg-gray-700"
+                      >
+                        Region: {{ props.authConfig.region }}
+                      </span>
+                      <span
+                        v-if="props.authConfig?.startUrl"
+                        class="max-w-full truncate rounded-full bg-gray-100 px-2.5 py-1 dark:bg-gray-700"
+                        :title="props.authConfig.startUrl"
+                      >
+                        Start URL: {{ props.authConfig.startUrl }}
+                      </span>
+                    </div>
+                    <div class="mt-3">
+                      <button
+                        v-if="!sessionId"
+                        class="btn btn-primary px-4 py-2 text-sm"
+                        :disabled="loading"
+                        @click="generateAuthUrl"
+                      >
+                        <i v-if="!loading" class="fas fa-link mr-2" />
+                        <div v-else class="loading-spinner mr-2" />
+                        {{ loading ? '创建中...' : '创建登录会话' }}
+                      </button>
+                      <div v-else class="space-y-3">
+                        <div class="flex items-center gap-2">
+                          <input
+                            class="form-input flex-1 bg-gray-50 font-mono text-xs dark:bg-gray-700"
+                            readonly
+                            type="text"
+                            :value="authUrl || sessionId"
+                          />
+                          <button
+                            class="rounded-lg bg-gray-100 px-3 py-2 transition-colors hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600"
+                            title="复制链接"
+                            @click="copyAuthUrl"
+                          >
+                            <i :class="copied ? 'fas fa-check text-green-500' : 'fas fa-copy'" />
+                          </button>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-3 text-xs">
+                          <button
+                            v-if="authUrl"
+                            class="text-lime-700 hover:text-lime-800 dark:text-lime-300 dark:hover:text-lime-200"
+                            @click="openVerificationPage"
+                          >
+                            <i class="fas fa-external-link-alt mr-1" />在新标签中打开
+                          </button>
+                          <button
+                            class="text-lime-700 hover:text-lime-800 dark:text-lime-300 dark:hover:text-lime-200"
+                            @click="regenerateAuthUrl"
+                          >
+                            <i class="fas fa-sync-alt mr-1" />重新创建会话
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div
+                class="rounded-lg border border-lime-300 bg-white/80 p-4 dark:border-lime-600 dark:bg-gray-800/80"
+              >
+                <div class="flex items-start gap-3">
+                  <div
+                    class="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full bg-lime-600 text-xs font-bold text-white"
+                  >
+                    2
+                  </div>
+                  <div class="flex-1">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <p class="font-medium text-lime-900 dark:text-lime-200">会话状态</p>
+                      <span
+                        class="rounded-full px-2.5 py-1 text-xs font-medium"
+                        :class="kiroStatusBadgeClass"
+                      >
+                        {{ kiroStatusLabel }}
+                      </span>
+                    </div>
+                    <p class="mt-2 text-sm text-lime-700 dark:text-lime-300">
+                      创建会话后，请在浏览器完成授权；页面会自动轮询状态，你也可以随时点击“检查状态”立即刷新。
+                    </p>
+                    <div class="mt-3 grid gap-3 md:grid-cols-2">
+                      <div>
+                        <p class="text-xs font-semibold text-gray-500 dark:text-gray-400">
+                          Session ID
+                        </p>
+                        <p class="break-all font-mono text-xs text-gray-700 dark:text-gray-200">
+                          {{ sessionId || '-' }}
+                        </p>
+                      </div>
+                      <div>
+                        <p class="text-xs font-semibold text-gray-500 dark:text-gray-400">
+                          最近检查
+                        </p>
+                        <p class="text-xs text-gray-700 dark:text-gray-200">
+                          {{
+                            kiroLastCheckedAt ? new Date(kiroLastCheckedAt).toLocaleString() : '-'
+                          }}
+                        </p>
+                      </div>
+                    </div>
+                    <div
+                      v-if="kiroSessionMessage"
+                      class="mt-3 rounded-lg border border-dashed border-lime-300 bg-lime-50/60 px-3 py-2 text-xs text-lime-800 dark:border-lime-700 dark:bg-lime-900/20 dark:text-lime-200"
+                    >
+                      {{ kiroSessionMessage }}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <div class="flex gap-3 pt-4">
       <button
         class="flex-1 rounded-xl bg-gray-100 px-6 py-3 font-semibold text-gray-700 transition-colors hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700"
@@ -796,14 +956,14 @@
         @click="exchangeCode"
       >
         <div v-if="exchanging" class="loading-spinner mr-2" />
-        {{ exchanging ? '验证中...' : '完成授权' }}
+        {{ finishButtonLabel }}
       </button>
     </div>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, watch, onBeforeUnmount } from 'vue'
+import { ref, computed, onBeforeUnmount } from 'vue'
 import { showToast } from '@/utils/tools'
 import { useAccountsStore } from '@/stores/accounts'
 
@@ -813,6 +973,10 @@ const props = defineProps({
     required: true
   },
   proxy: {
+    type: Object,
+    default: null
+  },
+  authConfig: {
     type: Object,
     default: null
   }
@@ -841,6 +1005,8 @@ const verificationUri = ref('')
 const verificationUriComplete = ref('')
 const remainingSeconds = ref(0)
 let countdownTimer = null
+let kiroSessionPollingTimer = null
+let kiroSessionPollingInFlight = false
 
 // Cookie自动授权相关状态
 const authMethod = ref('manual') // 'manual' | 'cookie'
@@ -849,6 +1015,9 @@ const cookieAuthLoading = ref(false)
 const cookieAuthError = ref('')
 const showSessionKeyHelp = ref(false)
 const batchProgress = ref({ current: 0, total: 0 }) // 批量进度
+const kiroSessionStatus = ref('idle')
+const kiroSessionMessage = ref('')
+const kiroLastCheckedAt = ref('')
 
 // 解析后的 sessionKey 数量
 const parsedSessionKeyCount = computed(() => {
@@ -858,9 +1027,59 @@ const parsedSessionKeyCount = computed(() => {
     .filter((s) => s.length > 0).length
 })
 
+const kiroAuthMethodLabel = computed(() => {
+  const method = props.authConfig?.method
+  if (method === 'idc') return 'AWS IDC'
+  if (method === 'manual') return '手动导入'
+  return 'Builder ID'
+})
+
+const kiroStatusLabel = computed(() => {
+  switch (kiroSessionStatus.value) {
+    case 'pending':
+      return '等待确认'
+    case 'success':
+      return '已完成'
+    case 'failed':
+      return '失败'
+    case 'expired':
+      return '已过期'
+    default:
+      return '未创建会话'
+  }
+})
+
+const kiroStatusBadgeClass = computed(() => {
+  switch (kiroSessionStatus.value) {
+    case 'success':
+      return 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300'
+    case 'failed':
+    case 'expired':
+      return 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300'
+    case 'pending':
+      return 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300'
+    default:
+      return 'bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300'
+  }
+})
+
+const finishButtonLabel = computed(() => {
+  if (props.platform === 'kiro') {
+    return exchanging.value ? '检查中...' : '检查状态'
+  }
+  return exchanging.value ? '验证中...' : '完成授权'
+})
+
+const kiroCopyTargetLabel = computed(() => {
+  if (props.platform !== 'kiro') {
+    return '链接'
+  }
+  return authUrl.value ? '登录地址' : 'Session ID'
+})
+
 // 计算是否可以交换code
 const canExchange = computed(() => {
-  if (props.platform === 'droid') {
+  if (props.platform === 'droid' || props.platform === 'kiro') {
     return !!sessionId.value
   }
   return authUrl.value && authCode.value.trim()
@@ -900,71 +1119,134 @@ const stopCountdown = () => {
   }
 }
 
-// 监听授权码输入，自动提取URL中的code参数
-watch(authCode, (newValue) => {
-  if (props.platform === 'droid') return
-  if (!newValue || typeof newValue !== 'string') return
-
-  const trimmedValue = newValue.trim()
-
-  // 如果内容为空，不处理
-  if (!trimmedValue) return
-
-  // 检查是否是 URL 格式（包含 http:// 或 https://）
-  const isUrl = trimmedValue.startsWith('http://') || trimmedValue.startsWith('https://')
-
-  // 如果是 URL 格式
-  if (isUrl) {
-    // 检查是否是正确的 localhost 回调 URL
-    if (
-      trimmedValue.startsWith('http://localhost:45462') ||
-      trimmedValue.startsWith('http://localhost:1455')
-    ) {
-      try {
-        const url = new URL(trimmedValue)
-        const code = url.searchParams.get('code')
-
-        if (code) {
-          // 成功提取授权码
-          authCode.value = code
-          showToast('成功提取授权码！', 'success')
-          console.log('Successfully extracted authorization code from URL')
-        } else {
-          // URL 中没有 code 参数
-          showToast('URL 中未找到授权码参数，请检查链接是否正确', 'error')
-        }
-      } catch (error) {
-        // URL 解析失败
-        console.error('Failed to parse URL:', error)
-        showToast('链接格式错误，请检查是否为完整的 URL', 'error')
-      }
-    } else if (
-      props.platform === 'gemini' ||
-      props.platform === 'gemini-antigravity' ||
-      props.platform === 'openai'
-    ) {
-      // Gemini 和 OpenAI 平台可能使用不同的回调URL
-      // 尝试从任何URL中提取code参数
-      try {
-        const url = new URL(trimmedValue)
-        const code = url.searchParams.get('code')
-
-        if (code) {
-          authCode.value = code
-          showToast('成功提取授权码！', 'success')
-        }
-      } catch (error) {
-        // 不是有效的URL，保持原值
-      }
-    } else {
-      // 错误的 URL（不是正确的 localhost 回调地址）
-      showToast('请粘贴以 http://localhost:1455 或 http://localhost:45462 开头的链接', 'error')
-    }
+const normalizeKiroStatus = (status) => {
+  const normalized = typeof status === 'string' ? status.trim().toLowerCase() : ''
+  if (['completed', 'complete', 'success', 'authorized', 'imported'].includes(normalized)) {
+    return 'success'
   }
-  // 如果不是 URL，保持原值（兼容直接输入授权码）
-})
+  if (['failed', 'error', 'cancelled', 'canceled'].includes(normalized)) {
+    return 'failed'
+  }
+  if (['expired', 'timeout', 'timed_out'].includes(normalized)) {
+    return 'expired'
+  }
+  if (['pending', 'waiting', 'created'].includes(normalized)) {
+    return 'pending'
+  }
+  return normalized || 'idle'
+}
 
-// 生成授权URL
+const isKiroSessionSuccessful = (payload) => {
+  const status = normalizeKiroStatus(payload?.status)
+  return status === 'success' || payload?.imported === true || payload?.completed === true
+}
+
+const applyKiroSessionState = (payload) => {
+  kiroSessionStatus.value = normalizeKiroStatus(payload?.status)
+  const nextMessage =
+    payload?.message || payload?.detail || payload?.statusDescription || payload?.error || ''
+  kiroSessionMessage.value =
+    nextMessage ||
+    (kiroSessionStatus.value === 'pending'
+      ? 'Kiro 登录会话已创建，请在浏览器完成授权，页面会自动轮询最新状态。'
+      : '')
+  kiroLastCheckedAt.value = new Date().toISOString()
+
+  if (payload?.sessionId) {
+    sessionId.value = payload.sessionId
+  }
+
+  const nextAuthUrl =
+    payload?.authUrl ||
+    payload?.verificationUriComplete ||
+    payload?.verificationUrl ||
+    payload?.verificationUri ||
+    payload?.loginUrl ||
+    ''
+
+  if (nextAuthUrl) {
+    authUrl.value = nextAuthUrl
+    verificationUri.value = payload?.verificationUrl || payload?.verificationUri || nextAuthUrl
+    verificationUriComplete.value = payload?.verificationUriComplete || nextAuthUrl
+  }
+
+  if (payload?.userCode) {
+    userCode.value = payload.userCode
+  }
+
+  if (['success', 'failed', 'expired'].includes(kiroSessionStatus.value)) {
+    stopKiroSessionPolling()
+  }
+}
+
+const stopKiroSessionPolling = () => {
+  if (kiroSessionPollingTimer) {
+    clearInterval(kiroSessionPollingTimer)
+    kiroSessionPollingTimer = null
+  }
+  kiroSessionPollingInFlight = false
+}
+
+const startKiroSessionPolling = () => {
+  stopKiroSessionPolling()
+
+  if (props.platform !== 'kiro' || !sessionId.value || kiroSessionStatus.value !== 'pending') {
+    return
+  }
+
+  kiroSessionPollingTimer = setInterval(async () => {
+    if (kiroSessionPollingInFlight) {
+      return
+    }
+
+    kiroSessionPollingInFlight = true
+    try {
+      const payload = await pollKiroSessionStatus({ silent: true, emitOnSuccess: true })
+      if (payload || ['failed', 'expired'].includes(kiroSessionStatus.value)) {
+        stopKiroSessionPolling()
+      }
+    } catch (error) {
+      if (['failed', 'expired'].includes(kiroSessionStatus.value)) {
+        stopKiroSessionPolling()
+        showToast(error.message || 'Kiro 登录会话已失败', 'error')
+      }
+    } finally {
+      kiroSessionPollingInFlight = false
+    }
+  }, 3000)
+}
+
+const pollKiroSessionStatus = async ({ silent = false, emitOnSuccess = false } = {}) => {
+  if (!sessionId.value) {
+    return null
+  }
+
+  const payload = await accountsStore.getKiroLoginSessionStatus(sessionId.value)
+  applyKiroSessionState(payload || {})
+
+  if (isKiroSessionSuccessful(payload)) {
+    stopKiroSessionPolling()
+    if (!silent) {
+      showToast('Kiro 登录会话已完成', 'success')
+    }
+    if (emitOnSuccess) {
+      emit('success', payload)
+    }
+    return payload
+  }
+
+  if (kiroSessionStatus.value === 'failed' || kiroSessionStatus.value === 'expired') {
+    stopKiroSessionPolling()
+    throw new Error(kiroSessionMessage.value || 'Kiro 登录会话已失败')
+  }
+
+  if (!silent) {
+    showToast(kiroSessionMessage.value || '授权仍在等待确认，请稍后重试。', 'info')
+  }
+
+  return null
+}
+
 const generateAuthUrl = async () => {
   stopCountdown()
   authUrl.value = ''
@@ -975,6 +1257,10 @@ const generateAuthUrl = async () => {
   remainingSeconds.value = 0
   sessionId.value = ''
   copied.value = false
+  kiroSessionStatus.value = 'idle'
+  kiroSessionMessage.value = ''
+  kiroLastCheckedAt.value = ''
+  stopKiroSessionPolling()
   loading.value = true
   try {
     const proxyConfig = props.proxy?.enabled
@@ -1012,8 +1298,25 @@ const generateAuthUrl = async () => {
       userCode.value = result.userCode
       startCountdown(result.expiresIn || 300)
       sessionId.value = result.sessionId
+    } else if (props.platform === 'kiro') {
+      const result = await accountsStore.createKiroLoginSession({
+        ...proxyConfig,
+        ...(props.authConfig || {})
+      })
+      if (!result?.sessionId) {
+        throw new Error('Kiro 登录会话创建失败')
+      }
+      applyKiroSessionState(result)
+      startKiroSessionPolling()
+      showToast('Kiro 登录会话已创建，请在浏览器完成授权；页面会自动轮询状态。', 'info')
     }
   } catch (error) {
+    if (props.platform === 'kiro') {
+      stopKiroSessionPolling()
+      kiroSessionStatus.value = 'failed'
+      kiroSessionMessage.value = error.message || 'Kiro 登录会话创建失败'
+      kiroLastCheckedAt.value = new Date().toISOString()
+    }
     showToast(error.message || '生成授权链接失败', 'error')
   } finally {
     loading.value = false
@@ -1032,32 +1335,37 @@ const regenerateAuthUrl = () => {
   verificationUriComplete.value = ''
   remainingSeconds.value = 0
   sessionId.value = ''
+  kiroSessionStatus.value = 'idle'
+  kiroSessionMessage.value = ''
+  kiroLastCheckedAt.value = ''
+  stopKiroSessionPolling()
   generateAuthUrl()
 }
 
 // 复制授权URL
 const copyAuthUrl = async () => {
-  if (!authUrl.value) {
+  const valueToCopy = authUrl.value || sessionId.value
+  if (!valueToCopy) {
     showToast('请先生成授权链接', 'warning')
     return
   }
   try {
-    await navigator.clipboard.writeText(authUrl.value)
+    await navigator.clipboard.writeText(valueToCopy)
     copied.value = true
-    showToast('链接已复制', 'success')
+    showToast(`${kiroCopyTargetLabel.value}已复制`, 'success')
     setTimeout(() => {
       copied.value = false
     }, 2000)
   } catch (error) {
     // 降级方案
     const input = document.createElement('input')
-    input.value = authUrl.value
+    input.value = valueToCopy
     document.body.appendChild(input)
     input.select()
     document.execCommand('copy')
     document.body.removeChild(input)
     copied.value = true
-    showToast('链接已复制', 'success')
+    showToast(`${kiroCopyTargetLabel.value}已复制`, 'success')
     setTimeout(() => {
       copied.value = false
     }, 2000)
@@ -1122,6 +1430,12 @@ const exchangeCode = async () => {
       data = {
         sessionId: sessionId.value
       }
+    } else if (props.platform === 'kiro') {
+      const result = await pollKiroSessionStatus({ silent: false, emitOnSuccess: true })
+      if (!result) {
+        return
+      }
+      return
     }
 
     // 添加代理配置（如果启用）
@@ -1173,6 +1487,7 @@ const exchangeCode = async () => {
 
 onBeforeUnmount(() => {
   stopCountdown()
+  stopKiroSessionPolling()
 })
 
 // Cookie自动授权处理（支持批量）

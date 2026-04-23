@@ -279,6 +279,23 @@ describe('PricingService - Long Context Pricing', () => {
   })
 
   describe('兼容性测试', () => {
+    it('Kiro dotted Claude runtime IDs reuse the hyphenated Claude pricing entry', () => {
+      const usage = {
+        input_tokens: 2096,
+        output_tokens: 1,
+        cache_creation_input_tokens: 0,
+        cache_read_input_tokens: 0
+      }
+
+      const dottedResult = pricingService.calculateCost(usage, 'claude-sonnet-4.5')
+      const hyphenatedResult = pricingService.calculateCost(usage, 'claude-sonnet-4-5')
+
+      expect(dottedResult.hasPricing).toBe(true)
+      expect(dottedResult.totalCost).toBeCloseTo(hyphenatedResult.totalCost, 10)
+      expect(dottedResult.inputCost).toBeCloseTo(hyphenatedResult.inputCost, 10)
+      expect(dottedResult.outputCost).toBeCloseTo(hyphenatedResult.outputCost, 10)
+    })
+
     it('非 [1m] 模型不受影响，始终使用基础价格', () => {
       const usage = {
         input_tokens: 250000,

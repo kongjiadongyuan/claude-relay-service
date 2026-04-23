@@ -2777,6 +2777,12 @@ class RedisClient {
     return await this.client.hgetall(key)
   }
 
+  async deleteKiroAccount(accountId) {
+    const key = `kiro:account:${accountId}`
+    await this.client.srem('kiro:account:index', accountId)
+    return await this.client.del(key)
+  }
+
   async getKiroAuditEvents(accountId, limit = 50) {
     const client = this.getClientSafe()
     if (!client) {
@@ -2977,7 +2983,10 @@ class RedisClient {
         continue
       }
 
-      if ((value.startsWith('{') && value.endsWith('}')) || (value.startsWith('[') && value.endsWith(']'))) {
+      if (
+        (value.startsWith('{') && value.endsWith('}')) ||
+        (value.startsWith('[') && value.endsWith(']'))
+      ) {
         try {
           data[dataKey] = JSON.parse(value)
         } catch {

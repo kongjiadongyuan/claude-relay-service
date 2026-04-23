@@ -62,7 +62,7 @@
           <div class="info-card">
             <p class="info-label">缓存命中率</p>
             <p class="info-value text-cyan-600 dark:text-cyan-400">
-              {{ formatPercent(detail.cacheHitRate) }}
+              {{ cacheHitRateDisplay }}
             </p>
             <p class="info-sub">{{ cacheHitRateLabel }}</p>
           </div>
@@ -177,6 +177,32 @@
         </div>
 
         <div
+          v-if="detail.providerAudit"
+          class="rounded-xl border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-800 dark:bg-gray-900"
+        >
+          <h4 class="section-title">提供方审计 / Kiro 审计</h4>
+          <div class="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+            <div v-for="item in providerAuditFields" :key="item.key">
+              <p class="field-label">{{ item.label }}</p>
+              <p class="field-value whitespace-pre-wrap break-all">{{ item.value }}</p>
+            </div>
+            <div class="md:col-span-2 xl:col-span-3">
+              <p class="field-label">Metering</p>
+              <div
+                v-if="
+                  formattedProviderMetering !== '-' &&
+                  formattedProviderMetering !== UPSTREAM_UNAVAILABLE_TEXT
+                "
+                class="snapshot-panel mt-2"
+              >
+                <pre>{{ formattedProviderMetering }}</pre>
+              </div>
+              <p v-else class="field-value">{{ formattedProviderMetering }}</p>
+            </div>
+          </div>
+        </div>
+
+        <div
           class="rounded-xl border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-800 dark:bg-gray-900"
         >
           <div class="mb-3 flex items-center justify-between gap-3">
@@ -209,6 +235,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import dayjs from 'dayjs'
+import { getKiroProviderAuditFields } from '@/utils/kiroAudit'
 import { getRequestDetailApi } from '@/utils/http_apis'
 import { showToast, formatNumber } from '@/utils/tools'
 
@@ -229,6 +256,8 @@ const loading = ref(false)
 const detail = ref(null)
 const bodyPreviewEnabled = ref(false)
 const isMobileViewport = ref(false)
+const UPSTREAM_UNAVAILABLE_TEXT = 'Not exposed by upstream'
+const isKiroRequest = computed(() => detail.value?.accountType === 'kiro')
 
 const costBreakdown = computed(() => {
   const breakdown = detail.value?.realCostBreakdown || detail.value?.costBreakdown || {}
@@ -365,9 +394,42 @@ const formattedSnapshot = computed(() => {
   return JSON.stringify(snapshotSource, null, 2)
 })
 
-const cacheHitRateLabel = computed(() =>
-  detail.value?.isOpenAIRelated ? 'cached_tokens / prompt_tokens' : '读 / (读 + 建)'
+const cacheHitRateDisplay = computed(() =>
+  isKiroRequest.value ? UPSTREAM_UNAVAILABLE_TEXT : formatPercent(detail.value?.cacheHitRate)
 )
+
+const cacheHitRateLabel = computed(() => {
+  if (isKiroRequest.value) {
+    return 'Kiro runtime does not expose hit-rate'
+  }
+  return detail.value?.isOpenAIRelated ? 'cached_tokens / prompt_tokens' : '读 / (读 + 建)'
+})
+
+const providerAuditFields = computed(() => {
+  const audit = detail.value?.providerAudit
+  return getKiroProviderAuditFields(audit, {
+    isKiroRequest: isKiroRequest.value,
+    upstreamUnavailableText: UPSTREAM_UNAVAILABLE_TEXT
+  })
+})
+
+const formattedProviderMetering = computed(() => {
+  const audit = detail.value?.providerAudit
+  if (!audit || !Object.prototype.hasOwnProperty.call(audit, 'metering')) {
+    return '-'
+  }
+
+  const metering = audit.metering
+  if (metering === null && isKiroRequest.value) {
+    return UPSTREAM_UNAVAILABLE_TEXT
+  }
+
+  if (!metering || typeof metering !== 'object') {
+    return '-'
+  }
+
+  return JSON.stringify(metering, null, 2)
+})
 
 const emitClose = () => emit('close')
 

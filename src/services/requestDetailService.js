@@ -41,6 +41,7 @@ const accountTypeNames = {
   'gemini-api': 'Gemini API',
   droid: 'Droid',
   bedrock: 'AWS Bedrock',
+  kiro: 'Kiro',
   unknown: '未知渠道'
 }
 
@@ -54,7 +55,10 @@ const accountServices = {
   gemini: geminiAccountService,
   'gemini-api': geminiApiAccountService,
   droid: droidAccountService,
-  bedrock: bedrockAccountService
+  bedrock: bedrockAccountService,
+  kiro: {
+    getAccount: async (accountId) => redis.getKiroAccount(accountId)
+  }
 }
 
 function clampRetentionHours(value) {
@@ -345,6 +349,12 @@ function createAvailableFilterAccumulator() {
   }
 }
 
+function buildAccountFilterIdentity(accountId, accountType) {
+  const normalizedId = accountId ? String(accountId) : ''
+  const normalizedType = accountType ? String(accountType) : 'unknown'
+  return `${normalizedType}|${normalizedId}`
+}
+
 function updateAvailableFilterAccumulator(accumulator, record) {
   if (record.apiKeyId) {
     accumulator.apiKeyMap.set(record.apiKeyId, {
@@ -354,10 +364,11 @@ function updateAvailableFilterAccumulator(accumulator, record) {
   }
 
   if (record.accountId) {
-    accumulator.accountMap.set(record.accountId, {
+    const accountType = record.accountType || 'unknown'
+    accumulator.accountMap.set(buildAccountFilterIdentity(record.accountId, accountType), {
       id: record.accountId,
       name: record.accountName || record.accountId,
-      accountType: record.accountType || 'unknown',
+      accountType,
       accountTypeName:
         record.accountTypeName || accountTypeNames[record.accountType] || accountTypeNames.unknown
     })
@@ -390,13 +401,18 @@ function updateAvailableFilterAccumulatorRaw(accumulator, record) {
     })
   }
 
-  if (record.accountId && !accumulator.accountMap.has(record.accountId)) {
-    accumulator.accountMap.set(record.accountId, {
-      id: record.accountId,
-      name: record.accountId,
-      accountType: record.accountType || 'unknown',
-      accountTypeName: accountTypeNames[record.accountType] || accountTypeNames.unknown
-    })
+  if (record.accountId) {
+    const accountType = record.accountType || 'unknown'
+    const accountKey = buildAccountFilterIdentity(record.accountId, accountType)
+
+    if (!accumulator.accountMap.has(accountKey)) {
+      accumulator.accountMap.set(accountKey, {
+        id: record.accountId,
+        name: record.accountId,
+        accountType,
+        accountTypeName: accountTypeNames[record.accountType] || accountTypeNames.unknown
+      })
+    }
   }
 
   if (record.model) {
@@ -609,7 +625,11 @@ class RequestDetailService {
       durationMs,
       isLongContextRequest: detail.isLongContextRequest === true,
       reasoningDisplay: detail.reasoningDisplay || reasoningInfo.reasoningDisplay || null,
-      reasoningSource: detail.reasoningSource || reasoningInfo.reasoningSource || null
+      reasoningSource: detail.reasoningSource || reasoningInfo.reasoningSource || null,
+      providerAudit:
+        detail.providerAudit && typeof detail.providerAudit === 'object'
+          ? detail.providerAudit
+          : null
     }
 
     if (options.bodyPreviewEnabled && requestBodySource !== undefined) {
@@ -810,31 +830,51 @@ class RequestDetailService {
     }
 
     const preferredService = accountServices[normalizedType]
-    const servicesToTry = preferredService
-      ? [
-          [normalizedType, preferredService],
-          ...Object.entries(accountServices).filter(([type]) => type !== normalizedType)
-        ]
-      : Object.entries(accountServices)
 
-    for (const [type, service] of servicesToTry) {
+    const readAccountName = async (service, type) => {
       try {
         let account = await service.getAccount(accountId)
         if (account && typeof account === 'object' && 'success' in account) {
           account = account.success ? account.data : null
         }
         if (account) {
+          return {
+            accountName: account.name || account.email || accountId,
+            resolvedType: type
+          }
+        }
+      } catch (error) {
+        logger.debug(`⚠️ Failed to resolve account ${accountId} from ${type}: ${error.message}`)
+      }
+
+      return null
+    }
+
+    if (preferredService) {
+      const preferredInfo = await readAccountName(preferredService, normalizedType)
+      if (preferredInfo) {
+        const info = {
+          accountId,
+          accountName: preferredInfo.accountName,
+          accountType: normalizedType,
+          accountTypeName: accountTypeNames[normalizedType] || accountTypeNames.unknown
+        }
+        cache.set(cacheKey, info)
+        return info
+      }
+    } else {
+      for (const [type, service] of Object.entries(accountServices)) {
+        const fallbackInfo = await readAccountName(service, type)
+        if (fallbackInfo) {
           const info = {
             accountId,
-            accountName: account.name || account.email || accountId,
+            accountName: fallbackInfo.accountName,
             accountType: type,
             accountTypeName: accountTypeNames[type] || accountTypeNames.unknown
           }
           cache.set(cacheKey, info)
           return info
         }
-      } catch (error) {
-        logger.debug(`⚠️ Failed to resolve account ${accountId} from ${type}: ${error.message}`)
       }
     }
 
@@ -859,8 +899,8 @@ class RequestDetailService {
       }
     }
 
-    for (const [accountId, entry] of accumulator.accountMap) {
-      const accountInfo = await this._resolveAccountInfo(accountId, entry.accountType, accountCache)
+    for (const [, entry] of accumulator.accountMap) {
+      const accountInfo = await this._resolveAccountInfo(entry.id, entry.accountType, accountCache)
       if (accountInfo) {
         entry.name = accountInfo.accountName
         entry.accountTypeName = accountInfo.accountTypeName
@@ -942,15 +982,18 @@ class RequestDetailService {
         accountCache
       )
 
+      const resolvedAccountType = record.accountType || accountInfo?.accountType || 'unknown'
+      const resolvedAccountTypeName =
+        accountTypeNames[resolvedAccountType] ||
+        accountInfo?.accountTypeName ||
+        accountTypeNames.unknown
+
       enriched.push({
         ...record,
         apiKeyName: apiKeyName || record.apiKeyId || '未知 Key',
         accountName: accountInfo?.accountName || record.accountId || '未知账户',
-        accountType: accountInfo?.accountType || record.accountType || 'unknown',
-        accountTypeName:
-          accountInfo?.accountTypeName ||
-          accountTypeNames[record.accountType] ||
-          accountTypeNames.unknown,
+        accountType: resolvedAccountType,
+        accountTypeName: resolvedAccountTypeName,
         isOpenAIRelated: cacheMetrics.isOpenAIRelated,
         cacheCreateNotApplicable: cacheMetrics.cacheCreateNotApplicable,
         cacheHitRate: cacheMetrics.rate,
@@ -1092,7 +1135,8 @@ class RequestDetailService {
 
     return enrichedRecords.map((record) => ({
       ...record,
-      requestBodySnapshot: undefined
+      requestBodySnapshot: undefined,
+      providerAudit: undefined
     }))
   }
 

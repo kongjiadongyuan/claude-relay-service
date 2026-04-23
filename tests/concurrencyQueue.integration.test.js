@@ -706,6 +706,8 @@ describe('ConcurrencyQueue Integration Tests', () => {
         expect(config.concurrentRequestQueueMaxSize).toBe(3)
         expect(config.concurrentRequestQueueMaxSizeMultiplier).toBe(0)
         expect(config.concurrentRequestQueueTimeoutMs).toBe(10000)
+        expect(config.requestDetailCaptureEnabled).toBe(true)
+        expect(config.requestDetailBodyPreviewEnabled).toBe(false)
       })
 
       it('should calculate max queue size correctly', async () => {

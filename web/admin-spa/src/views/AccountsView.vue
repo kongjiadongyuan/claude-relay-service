@@ -669,6 +669,19 @@
                       </span>
                     </div>
                     <div
+                      v-else-if="account.platform === 'kiro'"
+                      class="flex items-center gap-1.5 rounded-lg border border-lime-200 bg-gradient-to-r from-lime-100 to-emerald-100 px-2.5 py-1 dark:border-lime-700 dark:from-lime-900/20 dark:to-emerald-900/20"
+                    >
+                      <i class="fas fa-seedling text-xs text-lime-700 dark:text-lime-400" />
+                      <span class="text-xs font-semibold text-lime-800 dark:text-lime-300"
+                        >Kiro</span
+                      >
+                      <span class="mx-1 h-4 w-px bg-lime-300 dark:bg-lime-600" />
+                      <span class="text-xs font-medium text-lime-700 dark:text-lime-300">
+                        {{ getKiroAuthType(account) }}
+                      </span>
+                    </div>
+                    <div
                       v-else-if="account.platform === 'gemini-api'"
                       class="flex items-center gap-1.5 rounded-lg border border-amber-200 bg-gradient-to-r from-amber-100 to-yellow-100 px-2.5 py-1 dark:border-amber-700 dark:from-amber-900/20 dark:to-yellow-900/20"
                     >
@@ -695,42 +708,13 @@
                     <span
                       :class="[
                         'inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold',
-                        account.status === 'blocked'
-                          ? 'bg-orange-100 text-orange-800'
-                          : account.status === 'unauthorized'
-                            ? 'bg-red-100 text-red-800'
-                            : account.status === 'temp_error'
-                              ? 'bg-orange-100 text-orange-800'
-                              : account.isActive
-                                ? 'bg-green-100 text-green-800'
-                                : 'bg-red-100 text-red-800'
+                        getAccountStatusClass(account)
                       ]"
                     >
                       <div
-                        :class="[
-                          'mr-2 h-2 w-2 rounded-full',
-                          account.status === 'blocked'
-                            ? 'bg-orange-500'
-                            : account.status === 'unauthorized'
-                              ? 'bg-red-500'
-                              : account.status === 'temp_error'
-                                ? 'bg-orange-500'
-                                : account.isActive
-                                  ? 'bg-green-500'
-                                  : 'bg-red-500'
-                        ]"
+                        :class="['mr-2 h-2 w-2 rounded-full', getAccountStatusDotClass(account)]"
                       />
-                      {{
-                        account.status === 'blocked'
-                          ? '已封锁'
-                          : account.status === 'unauthorized'
-                            ? '异常'
-                            : account.status === 'temp_error'
-                              ? '临时异常'
-                              : account.isActive
-                                ? '正常'
-                                : '异常'
-                      }}
+                      {{ getAccountStatusText(account) }}
                     </span>
                     <span
                       v-if="
@@ -834,7 +818,30 @@
                   </div>
                 </td>
                 <td class="whitespace-nowrap px-3 py-4 text-sm">
-                  <div v-if="account.usage && account.usage.daily" class="space-y-1">
+                  <div
+                    v-if="account.platform === 'kiro' && hasKiroQuotaSnapshot(account)"
+                    class="space-y-1"
+                  >
+                    <div class="flex items-center gap-2">
+                      <div class="h-2 w-2 rounded-full bg-lime-500" />
+                      <span class="text-sm font-medium text-gray-900 dark:text-gray-100">{{
+                        getKiroQuotaPrimaryText(account)
+                      }}</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                      <div class="h-2 w-2 rounded-full bg-emerald-500" />
+                      <span class="text-xs text-gray-600 dark:text-gray-300">{{
+                        getKiroQuotaSecondaryText(account)
+                      }}</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                      <div class="h-2 w-2 rounded-full bg-sky-500" />
+                      <span class="text-xs text-gray-600 dark:text-gray-300">{{
+                        getKiroQuotaTertiaryText(account)
+                      }}</span>
+                    </div>
+                  </div>
+                  <div v-else-if="account.usage && account.usage.daily" class="space-y-1">
                     <div class="flex items-center gap-2">
                       <div class="h-2 w-2 rounded-full bg-blue-500" />
                       <span class="text-sm font-medium text-gray-900 dark:text-gray-100"
@@ -863,29 +870,58 @@
                   <div v-else class="text-xs text-gray-400">暂无数据</div>
                 </td>
                 <td class="whitespace-nowrap px-3 py-4">
-                  <BalanceDisplay
-                    :account-id="account.id"
-                    :initial-balance="account.balanceInfo"
-                    :platform="account.platform"
-                    :query-mode="
-                      account.platform === 'gemini' && account.oauthProvider === 'antigravity'
-                        ? 'auto'
-                        : 'local'
-                    "
-                    @error="(error) => handleBalanceError(account.id, error)"
-                    @refreshed="(data) => handleBalanceRefreshed(account.id, data)"
-                  />
-                  <div class="mt-1 text-xs">
-                    <button
-                      v-if="
-                        !(account.platform === 'gemini' && account.oauthProvider === 'antigravity')
-                      "
-                      class="text-blue-500 hover:underline dark:text-blue-300"
-                      @click="openBalanceScriptModal(account)"
+                  <div v-if="account.platform === 'kiro'" class="space-y-2">
+                    <div
+                      class="rounded-lg border border-lime-200 bg-lime-50 px-3 py-2 text-xs text-lime-900 dark:border-lime-700 dark:bg-lime-900/20 dark:text-lime-200"
                     >
-                      配置余额脚本
-                    </button>
+                      <div class="font-semibold">订阅到期</div>
+                      <div class="mt-1">
+                        {{ getKiroSubscriptionExpiryText(account) }}
+                      </div>
+                      <div class="mt-2 text-[11px] opacity-80">
+                        Token 到期：{{
+                          account.tokenExpiresAt ? formatExpireDate(account.tokenExpiresAt) : '-'
+                        }}
+                      </div>
+                    </div>
+                    <div class="flex gap-2 text-xs">
+                      <button
+                        class="rounded bg-lime-100 px-2.5 py-1 font-medium text-lime-700 transition-colors hover:bg-lime-200 dark:bg-lime-900/30 dark:text-lime-300 dark:hover:bg-lime-800/40"
+                        @click="openKiroQuotaModal(account)"
+                      >
+                        配额
+                      </button>
+                      <button
+                        class="rounded bg-emerald-100 px-2.5 py-1 font-medium text-emerald-700 transition-colors hover:bg-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-300 dark:hover:bg-emerald-800/40"
+                        @click="openKiroAuditModal(account)"
+                      >
+                        审计
+                      </button>
+                    </div>
                   </div>
+                  <template v-else>
+                    <BalanceDisplay
+                      :account-id="account.id"
+                      :initial-balance="account.balanceInfo"
+                      :platform="account.platform"
+                      :query-mode="
+                        account.platform === 'gemini' && account.oauthProvider === 'antigravity'
+                          ? 'auto'
+                          : 'local'
+                      "
+                      @error="(error) => handleBalanceError(account.id, error)"
+                      @refreshed="(data) => handleBalanceRefreshed(account.id, data)"
+                    />
+                    <div class="mt-1 text-xs">
+                      <button
+                        v-if="canConfigureBalanceScript(account)"
+                        class="text-blue-500 hover:underline dark:text-blue-300"
+                        @click="openBalanceScriptModal(account)"
+                      >
+                        配置余额脚本
+                      </button>
+                    </div>
+                  </template>
                 </td>
                 <td class="whitespace-nowrap px-3 py-4">
                   <div v-if="account.platform === 'claude'" class="space-y-2">
@@ -1235,6 +1271,7 @@
                       account.platform === 'azure_openai' ||
                       account.platform === 'ccr' ||
                       account.platform === 'droid' ||
+                      account.platform === 'kiro' ||
                       account.platform === 'gemini-api'
                     "
                     class="flex items-center gap-2"
@@ -1327,20 +1364,17 @@
                       <span class="ml-1">重置状态</span>
                     </button>
                     <button
+                      v-if="canToggleSchedulable(account)"
                       :class="[
                         'rounded px-2.5 py-1 text-xs font-medium transition-colors',
-                        account.isTogglingSchedulable
-                          ? 'cursor-not-allowed bg-gray-100 text-gray-400'
-                          : account.schedulable
-                            ? 'bg-green-100 text-green-700 hover:bg-green-200'
-                            : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                        getAccountToggleClass(account)
                       ]"
                       :disabled="account.isTogglingSchedulable"
-                      :title="account.schedulable ? '点击禁用调度' : '点击启用调度'"
+                      :title="getAccountToggleTitle(account)"
                       @click="toggleSchedulable(account)"
                     >
-                      <i :class="['fas', account.schedulable ? 'fa-toggle-on' : 'fa-toggle-off']" />
-                      <span class="ml-1">{{ account.schedulable ? '调度' : '停用' }}</span>
+                      <i :class="['fas', getAccountToggleIcon(account)]" />
+                      <span class="ml-1">{{ getAccountToggleLabel(account) }}</span>
                     </button>
                     <button
                       v-if="canViewUsage(account)"
@@ -1378,6 +1412,7 @@
                       <span class="ml-1">定时</span>
                     </button>
                     <button
+                      v-if="canEditAccount(account)"
                       class="rounded bg-blue-100 px-2.5 py-1 text-xs font-medium text-blue-700 transition-colors hover:bg-blue-200"
                       title="编辑账户"
                       @click="editAccount(account)"
@@ -1386,6 +1421,7 @@
                       <span class="ml-1">编辑</span>
                     </button>
                     <button
+                      v-if="canDeleteAccount(account)"
                       class="rounded bg-red-100 px-2.5 py-1 text-xs font-medium text-red-700 transition-colors hover:bg-red-200"
                       title="删除账户"
                       @click="deleteAccount(account)"
@@ -1397,22 +1433,20 @@
                   <!-- 需要横向滚动时使用缩减形式：2个快捷按钮 + 下拉菜单 -->
                   <div v-else class="flex items-center gap-1">
                     <button
+                      v-if="canToggleSchedulable(account)"
                       :class="[
                         'rounded px-2.5 py-1 text-xs font-medium transition-colors',
-                        account.isTogglingSchedulable
-                          ? 'cursor-not-allowed bg-gray-100 text-gray-400'
-                          : account.schedulable
-                            ? 'bg-green-100 text-green-700 hover:bg-green-200'
-                            : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                        getAccountToggleClass(account)
                       ]"
                       :disabled="account.isTogglingSchedulable"
-                      :title="account.schedulable ? '点击禁用调度' : '点击启用调度'"
+                      :title="getAccountToggleTitle(account)"
                       @click="toggleSchedulable(account)"
                     >
-                      <i :class="['fas', account.schedulable ? 'fa-toggle-on' : 'fa-toggle-off']" />
-                      <span class="ml-1">{{ account.schedulable ? '调度' : '停用' }}</span>
+                      <i :class="['fas', getAccountToggleIcon(account)]" />
+                      <span class="ml-1">{{ getAccountToggleLabel(account) }}</span>
                     </button>
                     <button
+                      v-if="canEditAccount(account)"
                       class="rounded bg-blue-100 px-2.5 py-1 text-xs font-medium text-blue-700 transition-colors hover:bg-blue-200"
                       title="编辑账户"
                       @click="editAccount(account)"
@@ -1452,17 +1486,19 @@
                   'flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg',
                   account.platform === 'claude'
                     ? 'bg-gradient-to-br from-purple-500 to-purple-600'
-                    : account.platform === 'bedrock'
-                      ? 'bg-gradient-to-br from-orange-500 to-red-600'
-                      : account.platform === 'azure_openai'
-                        ? 'bg-gradient-to-br from-blue-500 to-cyan-600'
-                        : account.platform === 'openai'
-                          ? 'bg-gradient-to-br from-gray-600 to-gray-700'
-                          : account.platform === 'ccr'
-                            ? 'bg-gradient-to-br from-teal-500 to-emerald-600'
-                            : account.platform === 'droid'
-                              ? 'bg-gradient-to-br from-cyan-500 to-sky-600'
-                              : 'bg-gradient-to-br from-blue-500 to-blue-600'
+                    : account.platform === 'kiro'
+                      ? 'bg-gradient-to-br from-lime-500 to-emerald-600'
+                      : account.platform === 'bedrock'
+                        ? 'bg-gradient-to-br from-orange-500 to-red-600'
+                        : account.platform === 'azure_openai'
+                          ? 'bg-gradient-to-br from-blue-500 to-cyan-600'
+                          : account.platform === 'openai'
+                            ? 'bg-gradient-to-br from-gray-600 to-gray-700'
+                            : account.platform === 'ccr'
+                              ? 'bg-gradient-to-br from-teal-500 to-emerald-600'
+                              : account.platform === 'droid'
+                                ? 'bg-gradient-to-br from-cyan-500 to-sky-600'
+                                : 'bg-gradient-to-br from-blue-500 to-blue-600'
                 ]"
               >
                 <i
@@ -1470,17 +1506,19 @@
                     'text-sm text-white',
                     account.platform === 'claude'
                       ? 'fas fa-brain'
-                      : account.platform === 'bedrock'
-                        ? 'fab fa-aws'
-                        : account.platform === 'azure_openai'
-                          ? 'fab fa-microsoft'
-                          : account.platform === 'openai'
-                            ? 'fas fa-openai'
-                            : account.platform === 'ccr'
-                              ? 'fas fa-code-branch'
-                              : account.platform === 'droid'
-                                ? 'fas fa-robot'
-                                : 'fas fa-robot'
+                      : account.platform === 'kiro'
+                        ? 'fas fa-seedling'
+                        : account.platform === 'bedrock'
+                          ? 'fab fa-aws'
+                          : account.platform === 'azure_openai'
+                            ? 'fab fa-microsoft'
+                            : account.platform === 'openai'
+                              ? 'fas fa-openai'
+                              : account.platform === 'ccr'
+                                ? 'fas fa-code-branch'
+                                : account.platform === 'droid'
+                                  ? 'fas fa-robot'
+                                  : 'fas fa-robot'
                   ]"
                 />
               </div>
@@ -1517,8 +1555,33 @@
           <!-- 使用统计 -->
           <div class="mb-3 grid grid-cols-2 gap-3">
             <div>
-              <p class="text-xs text-gray-500 dark:text-gray-400">今日使用</p>
-              <div class="space-y-1">
+              <p class="text-xs text-gray-500 dark:text-gray-400">
+                {{ getAccountUsageLabel(account) }}
+              </p>
+              <div
+                v-if="account.platform === 'kiro' && hasKiroQuotaSnapshot(account)"
+                class="space-y-1"
+              >
+                <div class="flex items-center gap-1.5">
+                  <div class="h-1.5 w-1.5 rounded-full bg-lime-500" />
+                  <p class="text-sm font-semibold text-gray-900 dark:text-gray-100">
+                    {{ getKiroQuotaPrimaryText(account) }}
+                  </p>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <div class="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                  <p class="text-xs text-gray-600 dark:text-gray-400">
+                    {{ getKiroQuotaSecondaryText(account) }}
+                  </p>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <div class="h-1.5 w-1.5 rounded-full bg-sky-500" />
+                  <p class="text-xs text-gray-600 dark:text-gray-400">
+                    {{ getKiroQuotaTertiaryText(account) }}
+                  </p>
+                </div>
+              </div>
+              <div v-else class="space-y-1">
                 <div class="flex items-center gap-1.5">
                   <div class="h-1.5 w-1.5 rounded-full bg-blue-500" />
                   <p class="text-sm font-semibold text-gray-900 dark:text-gray-100">
@@ -1562,27 +1625,58 @@
           <!-- 余额/配额 -->
           <div class="mb-3">
             <p class="mb-1 text-xs text-gray-500 dark:text-gray-400">余额/配额</p>
-            <BalanceDisplay
-              :account-id="account.id"
-              :initial-balance="account.balanceInfo"
-              :platform="account.platform"
-              :query-mode="
-                account.platform === 'gemini' && account.oauthProvider === 'antigravity'
-                  ? 'auto'
-                  : 'local'
-              "
-              @error="(error) => handleBalanceError(account.id, error)"
-              @refreshed="(data) => handleBalanceRefreshed(account.id, data)"
-            />
-            <div class="mt-1 text-xs">
-              <button
-                v-if="!(account.platform === 'gemini' && account.oauthProvider === 'antigravity')"
-                class="text-blue-500 hover:underline dark:text-blue-300"
-                @click="openBalanceScriptModal(account)"
+            <template v-if="account.platform === 'kiro'">
+              <div
+                class="space-y-2 rounded-lg border border-lime-200 bg-lime-50 px-3 py-2 text-xs text-lime-900 dark:border-lime-700 dark:bg-lime-900/20 dark:text-lime-200"
               >
-                配置余额脚本
-              </button>
-            </div>
+                <div>
+                  <div class="font-semibold">订阅到期</div>
+                  <div class="mt-1">{{ getKiroSubscriptionExpiryText(account) }}</div>
+                </div>
+                <div class="text-[11px] opacity-80">
+                  Token 到期：{{
+                    account.tokenExpiresAt ? formatExpireDate(account.tokenExpiresAt) : '-'
+                  }}
+                </div>
+                <div class="flex flex-wrap gap-2 pt-1">
+                  <button
+                    class="rounded bg-lime-100 px-2.5 py-1 font-medium text-lime-700 transition-colors hover:bg-lime-200 dark:bg-lime-900/30 dark:text-lime-300 dark:hover:bg-lime-800/40"
+                    @click="openKiroQuotaModal(account)"
+                  >
+                    配额
+                  </button>
+                  <button
+                    class="rounded bg-emerald-100 px-2.5 py-1 font-medium text-emerald-700 transition-colors hover:bg-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-300 dark:hover:bg-emerald-800/40"
+                    @click="openKiroAuditModal(account)"
+                  >
+                    审计
+                  </button>
+                </div>
+              </div>
+            </template>
+            <template v-else>
+              <BalanceDisplay
+                :account-id="account.id"
+                :initial-balance="account.balanceInfo"
+                :platform="account.platform"
+                :query-mode="
+                  account.platform === 'gemini' && account.oauthProvider === 'antigravity'
+                    ? 'auto'
+                    : 'local'
+                "
+                @error="(error) => handleBalanceError(account.id, error)"
+                @refreshed="(data) => handleBalanceRefreshed(account.id, data)"
+              />
+              <div class="mt-1 text-xs">
+                <button
+                  v-if="canConfigureBalanceScript(account)"
+                  class="text-blue-500 hover:underline dark:text-blue-300"
+                  @click="openBalanceScriptModal(account)"
+                >
+                  配置余额脚本
+                </button>
+              </div>
+            </template>
           </div>
 
           <!-- 状态信息 -->
@@ -1863,17 +1957,14 @@
               重置
             </button>
             <button
+              v-if="canToggleSchedulable(account)"
               class="flex flex-1 items-center justify-center gap-1 rounded-lg px-3 py-2 text-xs transition-colors"
-              :class="
-                account.schedulable
-                  ? 'bg-gray-50 text-gray-600 hover:bg-gray-100'
-                  : 'bg-green-50 text-green-600 hover:bg-green-100'
-              "
+              :class="getAccountToggleCompactClass(account)"
               :disabled="account.isTogglingSchedulable"
               @click="toggleSchedulable(account)"
             >
-              <i :class="['fas', account.schedulable ? 'fa-pause' : 'fa-play']" />
-              {{ account.schedulable ? '暂停' : '启用' }}
+              <i :class="['fas', getAccountToggleCompactIcon(account)]" />
+              {{ getAccountToggleCompactLabel(account) }}
             </button>
 
             <button
@@ -1910,6 +2001,7 @@
             </button>
 
             <button
+              v-if="canEditAccount(account)"
               class="flex-1 rounded-lg bg-gray-50 px-3 py-2 text-xs text-gray-600 transition-colors hover:bg-gray-100"
               @click="editAccount(account)"
             >
@@ -1918,6 +2010,7 @@
             </button>
 
             <button
+              v-if="canDeleteAccount(account)"
               class="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-600 transition-colors hover:bg-red-100"
               @click="deleteAccount(account)"
             >
@@ -2107,6 +2200,270 @@
       @saved="handleBalanceScriptSaved"
     />
 
+    <el-dialog v-model="showKiroQuotaModal" destroy-on-close title="Kiro 配额快照" width="720px">
+      <div class="space-y-4">
+        <div
+          class="rounded-xl border border-lime-200 bg-lime-50 px-4 py-3 text-sm text-lime-900 dark:border-lime-700 dark:bg-lime-900/20 dark:text-lime-200"
+        >
+          <div class="font-semibold">
+            {{ selectedKiroAccount?.name || selectedKiroAccount?.id || 'Kiro 账户' }}
+          </div>
+          <div class="mt-1 text-xs opacity-80">
+            {{ selectedKiroAccount?.id || '-' }}
+          </div>
+        </div>
+
+        <div
+          v-if="kiroQuotaLoading"
+          class="rounded-xl border border-dashed border-gray-300 px-4 py-6 text-center text-sm text-gray-500 dark:border-gray-600 dark:text-gray-400"
+        >
+          正在加载 Kiro 配额快照...
+        </div>
+
+        <template v-else-if="kiroQuotaSnapshot">
+          <div class="grid gap-3 sm:grid-cols-2">
+            <div
+              class="rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 dark:border-gray-700 dark:bg-gray-800/70"
+            >
+              <div class="text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">
+                状态
+              </div>
+              <div class="mt-1 text-sm font-semibold text-gray-900 dark:text-gray-100">
+                {{ formatKiroValue(kiroQuotaSnapshot.status) }}
+              </div>
+            </div>
+            <div
+              class="rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 dark:border-gray-700 dark:bg-gray-800/70"
+            >
+              <div class="text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">
+                查询方式
+              </div>
+              <div class="mt-1 text-sm font-semibold text-gray-900 dark:text-gray-100">
+                {{ formatKiroValue(kiroQuotaSnapshot.queryMethod) }}
+              </div>
+            </div>
+            <div
+              class="rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 dark:border-gray-700 dark:bg-gray-800/70"
+            >
+              <div class="text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">
+                最近刷新
+              </div>
+              <div class="mt-1 text-sm font-semibold text-gray-900 dark:text-gray-100">
+                {{ formatKiroDateTime(kiroQuotaSnapshot.lastRefreshAt) }}
+              </div>
+            </div>
+            <div
+              class="rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 dark:border-gray-700 dark:bg-gray-800/70"
+            >
+              <div class="text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">
+                TTL
+              </div>
+              <div class="mt-1 text-sm font-semibold text-gray-900 dark:text-gray-100">
+                {{
+                  kiroQuotaSnapshot.ttlSeconds || kiroQuotaSnapshot.ttlSeconds === 0
+                    ? `${kiroQuotaSnapshot.ttlSeconds}s`
+                    : '-'
+                }}
+              </div>
+            </div>
+          </div>
+
+          <div
+            v-if="selectedKiroQuotaDisplay.usesAggregateQuota"
+            class="rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900 dark:border-sky-700 dark:bg-sky-900/20 dark:text-sky-200"
+          >
+            当前展示使用 Kiro 聚合配额口径，避免把单桶剩余值与聚合总量/用量混在一起。
+          </div>
+
+          <div
+            v-if="selectedKiroQuotaRoutingNotice"
+            :class="
+              selectedKiroQuotaDisplay.exhausted
+                ? 'rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-900/20 dark:text-amber-200'
+                : 'rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-800 dark:border-slate-700 dark:bg-slate-900/20 dark:text-slate-200'
+            "
+          >
+            {{ selectedKiroQuotaRoutingNotice }}
+          </div>
+
+          <div
+            v-if="kiroQuotaSnapshot.balance"
+            class="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900 dark:border-emerald-700 dark:bg-emerald-900/20 dark:text-emerald-200"
+          >
+            <div class="text-xs uppercase tracking-wide opacity-75">余额</div>
+            <div class="mt-1 text-base font-semibold">
+              {{ kiroQuotaSnapshot.balance.amount }}
+              {{ kiroQuotaSnapshot.balance.currency || 'USD' }}
+            </div>
+          </div>
+
+          <div v-if="kiroQuotaSnapshot.quota" class="grid gap-3 sm:grid-cols-2">
+            <div
+              class="rounded-xl border border-gray-200 bg-white px-4 py-3 dark:border-gray-700 dark:bg-gray-800/70"
+            >
+              <div class="text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">
+                总额度
+              </div>
+              <div class="mt-1 text-sm font-semibold text-gray-900 dark:text-gray-100">
+                {{ formatKiroValue(selectedKiroQuotaDisplay.totalLimit) }}
+              </div>
+            </div>
+            <div
+              class="rounded-xl border border-gray-200 bg-white px-4 py-3 dark:border-gray-700 dark:bg-gray-800/70"
+            >
+              <div class="text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">
+                当前使用
+              </div>
+              <div class="mt-1 text-sm font-semibold text-gray-900 dark:text-gray-100">
+                {{ formatKiroValue(selectedKiroQuotaDisplay.currentUsage) }}
+              </div>
+            </div>
+            <div
+              class="rounded-xl border border-gray-200 bg-white px-4 py-3 dark:border-gray-700 dark:bg-gray-800/70"
+            >
+              <div class="text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">
+                剩余额度
+              </div>
+              <div class="mt-1 text-sm font-semibold text-gray-900 dark:text-gray-100">
+                {{ formatKiroValue(selectedKiroQuotaDisplay.remainingQuota) }}
+              </div>
+            </div>
+            <div
+              class="rounded-xl border border-gray-200 bg-white px-4 py-3 dark:border-gray-700 dark:bg-gray-800/70"
+            >
+              <div class="text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">
+                资源类型
+              </div>
+              <div class="mt-1 text-sm font-semibold text-gray-900 dark:text-gray-100">
+                {{ formatKiroValue(selectedKiroQuotaDisplay.resourceType) }}
+              </div>
+            </div>
+            <div
+              class="rounded-xl border border-gray-200 bg-white px-4 py-3 dark:border-gray-700 dark:bg-gray-800/70"
+            >
+              <div class="text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">
+                配额状态
+              </div>
+              <div class="mt-1 text-sm font-semibold text-gray-900 dark:text-gray-100">
+                {{ selectedKiroQuotaDisplay.exhausted ? '快照显示已耗尽' : '正常' }}
+              </div>
+            </div>
+            <div
+              class="rounded-xl border border-gray-200 bg-white px-4 py-3 dark:border-gray-700 dark:bg-gray-800/70"
+            >
+              <div class="text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">
+                下次重置
+              </div>
+              <div class="mt-1 text-sm font-semibold text-gray-900 dark:text-gray-100">
+                {{ formatKiroDateTime(selectedKiroQuotaDisplay.nextReset) }}
+              </div>
+            </div>
+          </div>
+
+          <details
+            class="rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-xs text-gray-700 dark:border-gray-700 dark:bg-gray-800/70 dark:text-gray-300"
+          >
+            <summary class="cursor-pointer font-medium">查看原始配额数据</summary>
+            <pre class="mt-3 overflow-x-auto whitespace-pre-wrap break-all text-[11px] leading-5">{{
+              formatKiroJson(kiroQuotaSnapshot)
+            }}</pre>
+          </details>
+        </template>
+
+        <div
+          v-else
+          class="rounded-xl border border-dashed border-gray-300 px-4 py-8 text-center text-sm text-gray-500 dark:border-gray-600 dark:text-gray-400"
+        >
+          暂无 Kiro 配额快照
+        </div>
+      </div>
+    </el-dialog>
+
+    <el-dialog v-model="showKiroAuditModal" destroy-on-close title="Kiro 审计事件" width="780px">
+      <div class="space-y-4">
+        <div
+          class="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900 dark:border-emerald-700 dark:bg-emerald-900/20 dark:text-emerald-200"
+        >
+          <div class="font-semibold">
+            {{ selectedKiroAccount?.name || selectedKiroAccount?.id || 'Kiro 账户' }}
+          </div>
+          <div class="mt-1 text-xs opacity-80">共 {{ kiroAuditEvents.length }} 条事件</div>
+        </div>
+
+        <div
+          v-if="kiroAuditLoading"
+          class="rounded-xl border border-dashed border-gray-300 px-4 py-6 text-center text-sm text-gray-500 dark:border-gray-600 dark:text-gray-400"
+        >
+          正在加载 Kiro 审计事件...
+        </div>
+
+        <template v-else-if="kiroAuditEvents.length > 0">
+          <div
+            v-for="(event, index) in kiroAuditEvents"
+            :key="`${event.timestamp || 'no-ts'}-${event.eventType || 'event'}-${index}`"
+            class="rounded-xl border border-gray-200 bg-white px-4 py-4 shadow-sm dark:border-gray-700 dark:bg-gray-800/70"
+          >
+            <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+              <div>
+                <div class="text-sm font-semibold text-gray-900 dark:text-gray-100">
+                  {{ formatKiroValue(event.eventType, 'unknown_event') }}
+                </div>
+                <div class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                  {{ formatKiroDateTime(event.timestamp) }}
+                </div>
+              </div>
+              <div class="flex flex-wrap gap-2">
+                <span
+                  v-if="event.classification"
+                  :class="getKiroAuditBadgeClass(event.classification)"
+                >
+                  {{ event.classification }}
+                </span>
+                <span v-if="event.status" :class="getKiroAuditBadgeClass(event.status)">
+                  {{ event.status }}
+                </span>
+              </div>
+            </div>
+
+            <div
+              v-if="event.message || event.reason"
+              class="mt-3 rounded-lg bg-gray-50 px-3 py-2 text-sm text-gray-700 dark:bg-gray-900/40 dark:text-gray-200"
+            >
+              {{ event.message || event.reason }}
+            </div>
+
+            <div
+              v-if="getKiroAuditFields(event).length > 0"
+              class="mt-3 grid gap-2 text-xs text-gray-600 dark:text-gray-300 sm:grid-cols-2"
+            >
+              <div v-for="field in getKiroAuditFields(event)" :key="field.key">
+                <span class="font-medium">{{ field.label }}：</span>
+                <span class="whitespace-pre-wrap break-all">{{ field.value }}</span>
+              </div>
+            </div>
+
+            <details
+              v-if="getKiroAuditExtraPayload(event)"
+              class="mt-3 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-xs text-gray-700 dark:border-gray-700 dark:bg-gray-900/30 dark:text-gray-300"
+            >
+              <summary class="cursor-pointer font-medium">原始详情</summary>
+              <pre
+                class="mt-3 overflow-x-auto whitespace-pre-wrap break-all text-[11px] leading-5"
+                >{{ formatKiroJson(getKiroAuditExtraPayload(event)) }}</pre
+              >
+            </details>
+          </div>
+        </template>
+
+        <div
+          v-else
+          class="rounded-xl border border-dashed border-gray-300 px-4 py-8 text-center text-sm text-gray-500 dark:border-gray-600 dark:text-gray-400"
+        >
+          暂无 Kiro 审计事件
+        </div>
+      </div>
+    </el-dialog>
+
     <!-- 账户统计弹窗 -->
     <el-dialog
       v-model="showAccountStatsModal"
@@ -2258,6 +2615,15 @@
 
 <script setup>
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
+import {
+  getAccountOverviewBucket as getAccountOverviewBucketFromUtility,
+  getAccountStatusClass as getAccountStatusClassFromUtility,
+  getAccountStatusDotClass as getAccountStatusDotClassFromUtility,
+  getAccountStatusText as getAccountStatusTextFromUtility,
+  isAccountRateLimited as isAccountRateLimitedFromUtility
+} from '@/utils/accountStatus'
+import { getKiroAuditEventFields } from '@/utils/kiroAudit'
+import { getKiroQuotaDisplayData, getKiroQuotaRoutingNotice } from '@/utils/kiroQuota'
 import { showToast, copyText, formatNumber, formatRelativeTime } from '@/utils/tools'
 
 import * as httpApis from '@/utils/http_apis'
@@ -2399,7 +2765,8 @@ const supportedUsagePlatforms = [
   'gemini',
   'droid',
   'gemini-api',
-  'bedrock'
+  'bedrock',
+  'kiro'
 ]
 
 // 过期时间编辑弹窗状态
@@ -2478,6 +2845,12 @@ const platformHierarchy = [
     label: 'Droid（全部）',
     icon: 'fa-robot',
     children: [{ value: 'droid', label: 'Droid', icon: 'fa-robot' }]
+  },
+  {
+    value: 'group-kiro',
+    label: 'Kiro（全部）',
+    icon: 'fa-seedling',
+    children: [{ value: 'kiro', label: 'Kiro Native', icon: 'fa-seedling' }]
   }
 ]
 
@@ -2486,7 +2859,8 @@ const platformGroupMap = {
   'group-claude': ['claude', 'claude-console', 'bedrock', 'ccr'],
   'group-openai': ['openai', 'openai-responses', 'azure_openai'],
   'group-gemini': ['gemini', 'gemini-api'],
-  'group-droid': ['droid']
+  'group-droid': ['droid'],
+  'group-kiro': ['kiro']
 }
 
 // 平台请求处理器
@@ -2500,6 +2874,7 @@ const platformRequestHandlers = {
   'openai-responses': () => httpApis.getOpenAIResponsesAccountsApi(),
   ccr: () => httpApis.getCcrAccountsApi(),
   droid: () => httpApis.getDroidAccountsApi(),
+  kiro: () => httpApis.getKiroAccountsApi(),
   'gemini-api': () => httpApis.getGeminiApiAccountsApi()
 }
 
@@ -2540,18 +2915,25 @@ const groupOptions = computed(() => {
     { value: 'all', label: '所有账户', icon: 'fa-globe' },
     { value: 'ungrouped', label: '未分组账户', icon: 'fa-user' }
   ]
+  const groupPlatformLabelMap = {
+    claude: 'Claude',
+    gemini: 'Gemini',
+    openai: 'OpenAI',
+    droid: 'Droid',
+    kiro: 'Kiro'
+  }
+  const groupPlatformIconMap = {
+    claude: 'fa-brain',
+    gemini: 'fa-robot',
+    openai: 'fa-openai',
+    droid: 'fa-robot',
+    kiro: 'fa-seedling'
+  }
   accountGroups.value.forEach((group) => {
     options.push({
       value: group.id,
-      label: `${group.name} (${group.platform === 'claude' ? 'Claude' : group.platform === 'gemini' ? 'Gemini' : group.platform === 'openai' ? 'OpenAI' : 'Droid'})`,
-      icon:
-        group.platform === 'claude'
-          ? 'fa-brain'
-          : group.platform === 'gemini'
-            ? 'fa-robot'
-            : group.platform === 'openai'
-              ? 'fa-openai'
-              : 'fa-robot'
+      label: `${group.name} (${groupPlatformLabelMap[group.platform] || group.platform || '未知平台'})`,
+      icon: groupPlatformIconMap[group.platform] || 'fa-folder'
     })
   })
   return options
@@ -2626,6 +3008,116 @@ const accountMatchesKeyword = (account, normalizedKeyword) => {
 }
 
 const canViewUsage = (account) => !!account && supportedUsagePlatforms.includes(account.platform)
+const isKiroAccount = (account) => !!account && account.platform === 'kiro'
+const canToggleSchedulable = (account) =>
+  !!account && typeof TOGGLE_SCHEDULABLE_ENDPOINT_MAP?.[account.platform] === 'function'
+const canEditAccount = (account) => !!account && !isKiroAccount(account)
+const canDeleteAccount = (account) => !!account && !!resolveAccountDeleteEndpoint(account)
+const canEditAccountExpiry = (account) => !!account && !isKiroAccount(account)
+const isAccountToggleEnabled = (account) =>
+  isKiroAccount(account) ? account.isActive !== false : account.schedulable
+const getAccountToggleTitle = (account) =>
+  isAccountToggleEnabled(account)
+    ? isKiroAccount(account)
+      ? '点击停用账号'
+      : '点击禁用调度'
+    : isKiroAccount(account)
+      ? '点击启用账号'
+      : '点击启用调度'
+const getAccountToggleLabel = (account) =>
+  isKiroAccount(account)
+    ? isAccountToggleEnabled(account)
+      ? '停用'
+      : '启用'
+    : isAccountToggleEnabled(account)
+      ? '调度'
+      : '停用'
+const getAccountToggleCompactLabel = (account) =>
+  isAccountToggleEnabled(account) ? (isKiroAccount(account) ? '停用' : '暂停') : '启用'
+const getAccountToggleIcon = (account) =>
+  isAccountToggleEnabled(account) ? 'fa-toggle-on' : 'fa-toggle-off'
+const getAccountToggleCompactIcon = (account) =>
+  isAccountToggleEnabled(account)
+    ? isKiroAccount(account)
+      ? 'fa-power-off'
+      : 'fa-pause'
+    : 'fa-play'
+const getAccountToggleClass = (account) =>
+  account.isTogglingSchedulable
+    ? 'cursor-not-allowed bg-gray-100 text-gray-400'
+    : isAccountToggleEnabled(account)
+      ? isKiroAccount(account)
+        ? 'bg-red-100 text-red-700 hover:bg-red-200'
+        : 'bg-green-100 text-green-700 hover:bg-green-200'
+      : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+const getAccountToggleCompactClass = (account) =>
+  account.isTogglingSchedulable
+    ? 'cursor-not-allowed bg-gray-100 text-gray-400'
+    : isAccountToggleEnabled(account)
+      ? isKiroAccount(account)
+        ? 'bg-red-50 text-red-600 hover:bg-red-100'
+        : 'bg-gray-50 text-gray-600 hover:bg-gray-100'
+      : 'bg-green-50 text-green-600 hover:bg-green-100'
+const canConfigureBalanceScript = (account) =>
+  !!account &&
+  !isKiroAccount(account) &&
+  !(account.platform === 'gemini' && account.oauthProvider === 'antigravity')
+const getKiroQuotaPayload = (account) => account?.kiroQuota || account?.balanceInfo || null
+const getKiroQuotaData = (account) => getKiroQuotaPayload(account)?.quota || {}
+const getKiroQuotaDisplayQuota = (source) => getKiroQuotaDisplayData(source) || {}
+const hasKiroQuotaSnapshot = (account) => {
+  const quota = getKiroQuotaDisplayQuota(getKiroQuotaData(account))
+  if (!quota || typeof quota !== 'object') {
+    return false
+  }
+
+  return [quota.currentUsage, quota.totalLimit, quota.remainingQuota, quota.nextReset].some(
+    (value) => value !== null && value !== undefined && value !== ''
+  )
+}
+const getAccountUsageLabel = (account) =>
+  isKiroAccount(account) && hasKiroQuotaSnapshot(account) ? '当前配额' : '今日使用'
+const getKiroQuotaPrimaryText = (account) => {
+  const quota = getKiroQuotaDisplayQuota(getKiroQuotaData(account))
+  if (quota.currentUsage !== null && quota.currentUsage !== undefined) {
+    if (quota.totalLimit !== null && quota.totalLimit !== undefined) {
+      return `${formatKiroValue(quota.currentUsage)} / ${formatKiroValue(quota.totalLimit)}`
+    }
+    return formatKiroValue(quota.currentUsage)
+  }
+
+  return '快照待同步'
+}
+const getKiroQuotaSecondaryText = (account) => {
+  const quota = getKiroQuotaDisplayQuota(getKiroQuotaData(account))
+  if (quota.exhausted === true) {
+    return '快照显示已耗尽'
+  }
+  if (quota.remainingQuota !== null && quota.remainingQuota !== undefined) {
+    return `剩余 ${formatKiroValue(quota.remainingQuota)}`
+  }
+  if (quota.resourceType) {
+    return `类型 ${formatKiroValue(quota.resourceType)}`
+  }
+  return '剩余未知'
+}
+const getKiroQuotaTertiaryText = (account) => {
+  const quota = getKiroQuotaDisplayQuota(getKiroQuotaData(account))
+  if (quota.exhausted === true) {
+    return '运行时拒绝后才摘流'
+  }
+  if (quota.nextReset) {
+    return `重置 ${formatKiroDateTime(quota.nextReset)}`
+  }
+  if (quota.resourceType) {
+    return `类型 ${formatKiroValue(quota.resourceType)}`
+  }
+  const payload = getKiroQuotaPayload(account)
+  if (payload?.lastRefreshAt) {
+    return `刷新 ${formatKiroDateTime(payload.lastRefreshAt)}`
+  }
+  return 'Kiro 配额快照'
+}
 
 // 判断是否显示重置状态按钮
 const showResetButton = (account) => {
@@ -2671,6 +3163,23 @@ const getAccountActions = (account) => {
     })
   }
 
+  if (isKiroAccount(account)) {
+    actions.push({
+      key: 'kiro-quota',
+      label: '配额',
+      icon: 'fa-gauge-high',
+      color: 'green',
+      handler: () => openKiroQuotaModal(account)
+    })
+    actions.push({
+      key: 'kiro-audit',
+      label: '审计',
+      icon: 'fa-shield-halved',
+      color: 'emerald',
+      handler: () => openKiroAuditModal(account)
+    })
+  }
+
   // 错误历史
   actions.push({
     key: 'error-history',
@@ -2699,13 +3208,15 @@ const getAccountActions = (account) => {
   }
 
   // 删除
-  actions.push({
-    key: 'delete',
-    label: '删除',
-    icon: 'fa-trash',
-    color: 'red',
-    handler: () => deleteAccount(account)
-  })
+  if (canDeleteAccount(account)) {
+    actions.push({
+      key: 'delete',
+      label: '删除',
+      icon: 'fa-trash',
+      color: 'red',
+      handler: () => deleteAccount(account)
+    })
+  }
 
   return actions
 }
@@ -2713,6 +3224,11 @@ const getAccountActions = (account) => {
 const openAccountUsageModal = async (account) => {
   if (!canViewUsage(account)) {
     showToast('该账户类型暂不支持查看详情', 'warning')
+    return
+  }
+
+  if (isKiroAccount(account)) {
+    await openKiroQuotaModal(account)
     return
   }
 
@@ -2796,6 +3312,19 @@ const handleScheduledTestSaved = () => {
 // 余额脚本配置
 const showBalanceScriptModal = ref(false)
 const selectedAccountForScript = ref(null)
+const showKiroQuotaModal = ref(false)
+const showKiroAuditModal = ref(false)
+const selectedKiroAccount = ref(null)
+const kiroQuotaLoading = ref(false)
+const kiroAuditLoading = ref(false)
+const kiroQuotaSnapshot = ref(null)
+const kiroAuditEvents = ref([])
+const selectedKiroQuotaDisplay = computed(() =>
+  getKiroQuotaDisplayQuota(kiroQuotaSnapshot.value?.quota)
+)
+const selectedKiroQuotaRoutingNotice = computed(() =>
+  getKiroQuotaRoutingNotice(kiroQuotaSnapshot.value?.quota)
+)
 
 const openBalanceScriptModal = (account) => {
   selectedAccountForScript.value = account
@@ -2805,6 +3334,152 @@ const openBalanceScriptModal = (account) => {
 const closeBalanceScriptModal = () => {
   showBalanceScriptModal.value = false
   selectedAccountForScript.value = null
+}
+
+const openKiroQuotaModal = async (account) => {
+  selectedKiroAccount.value = account
+  showKiroQuotaModal.value = true
+  kiroQuotaLoading.value = true
+  kiroQuotaSnapshot.value = null
+
+  try {
+    const res = await httpApis.getKiroAccountQuotaApi(account.id)
+    if (res?.success) {
+      kiroQuotaSnapshot.value = res.data || null
+    } else {
+      showToast(res?.error || res?.message || '加载 Kiro 配额失败', 'error')
+    }
+  } catch (error) {
+    showToast(error.message || '加载 Kiro 配额失败', 'error')
+  } finally {
+    kiroQuotaLoading.value = false
+  }
+}
+
+const openKiroAuditModal = async (account) => {
+  selectedKiroAccount.value = account
+  showKiroAuditModal.value = true
+  kiroAuditLoading.value = true
+  kiroAuditEvents.value = []
+
+  try {
+    const res = await httpApis.getKiroAccountAuditEventsApi(account.id, { limit: 100 })
+    if (res?.success) {
+      kiroAuditEvents.value = Array.isArray(res.data) ? res.data : []
+    } else {
+      showToast(res?.error || res?.message || '加载 Kiro 审计事件失败', 'error')
+    }
+  } catch (error) {
+    showToast(error.message || '加载 Kiro 审计事件失败', 'error')
+  } finally {
+    kiroAuditLoading.value = false
+  }
+}
+
+watch(showKiroQuotaModal, (visible) => {
+  if (visible) {
+    return
+  }
+
+  kiroQuotaLoading.value = false
+  kiroQuotaSnapshot.value = null
+  selectedKiroAccount.value = null
+})
+
+watch(showKiroAuditModal, (visible) => {
+  if (visible) {
+    return
+  }
+
+  kiroAuditLoading.value = false
+  kiroAuditEvents.value = []
+  selectedKiroAccount.value = null
+})
+
+const getKiroSubscriptionExpiryText = (account) => {
+  const expiry = account?.subscriptionExpiresAt || account?.expiresAt
+  return expiry ? formatExpireDate(expiry) : '未设置'
+}
+
+const formatKiroDateTime = (value) => {
+  if (!value) return '-'
+  const parsed = new Date(value)
+  if (Number.isNaN(parsed.getTime())) {
+    return String(value)
+  }
+  return parsed.toLocaleString('zh-CN', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false
+  })
+}
+
+const formatKiroValue = (value, fallback = '-') => {
+  if (value === null || value === undefined || value === '') {
+    return fallback
+  }
+  if (typeof value === 'boolean') {
+    return value ? '是' : '否'
+  }
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? String(value) : fallback
+  }
+  if (typeof value === 'object') {
+    return JSON.stringify(value)
+  }
+  return String(value)
+}
+
+const formatKiroJson = (value) => JSON.stringify(value, null, 2)
+
+const getKiroAuditBadgeClass = (value) => {
+  const normalized = typeof value === 'string' ? value.trim().toLowerCase() : ''
+
+  if (['failed', 'error', 'unauthorized', 'blocked', 'auth'].includes(normalized)) {
+    return 'inline-flex items-center rounded-full bg-red-100 px-2.5 py-1 text-xs font-medium text-red-700 dark:bg-red-900/40 dark:text-red-300'
+  }
+  if (['pending', 'waiting', 'deferred', 'transient', 'temp_error'].includes(normalized)) {
+    return 'inline-flex items-center rounded-full bg-amber-100 px-2.5 py-1 text-xs font-medium text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
+  }
+  if (['success', 'active', 'refresh_succeeded'].includes(normalized)) {
+    return 'inline-flex items-center rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-medium text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+  }
+
+  return 'inline-flex items-center rounded-full bg-gray-100 px-2.5 py-1 text-xs font-medium text-gray-700 dark:bg-gray-700 dark:text-gray-300'
+}
+
+const getKiroAuditFields = (event) =>
+  getKiroAuditEventFields(event, {
+    upstreamUnavailableText: '上游未暴露'
+  })
+
+const getKiroAuditExtraPayload = (event) => {
+  if (!event || typeof event !== 'object') {
+    return null
+  }
+
+  const extraPayload = { ...event }
+  ;[
+    'accountId',
+    'eventType',
+    'timestamp',
+    'classification',
+    'reason',
+    'status',
+    'message',
+    'nextRefreshAfter',
+    'authenticationMethod',
+    'reauthRequired',
+    'deferred'
+  ].forEach((key) => {
+    delete extraPayload[key]
+  })
+
+  return Object.keys(extraPayload).length > 0 ? extraPayload : null
 }
 
 const handleBalanceScriptSaved = async () => {
@@ -2849,21 +3524,16 @@ const sortedAccounts = computed(() => {
   // 其他: 非限流的（未激活 || 被阻止）
   if (statusFilter.value !== 'all') {
     sourceAccounts = sourceAccounts.filter((account) => {
-      const isRateLimited = isAccountRateLimited(account)
-      const isBlocked = account.status === 'blocked' || account.status === 'unauthorized'
+      const bucket = getAccountOverviewBucket(account)
 
       if (statusFilter.value === 'rateLimited') {
-        // 限流: 激活且限流中（优先判断）
-        return account.isActive && isRateLimited
+        return bucket === 'rateLimited'
       } else if (statusFilter.value === 'normal') {
-        // 正常: 激活且非限流且非阻止且可调度
-        return account.isActive && !isRateLimited && !isBlocked && account.schedulable !== false
+        return bucket === 'normal'
       } else if (statusFilter.value === 'unschedulable') {
-        // 不可调度: 激活且非限流且非阻止但不可调度
-        return account.isActive && !isRateLimited && !isBlocked && account.schedulable === false
+        return bucket === 'unschedulable'
       } else if (statusFilter.value === 'other') {
-        // 其他: 非限流的异常账户（未激活或被阻止）
-        return !isRateLimited && (!account.isActive || isBlocked)
+        return bucket === 'other'
       }
       return true
     })
@@ -2941,7 +3611,8 @@ const accountStats = computed(() => {
     { value: 'bedrock', label: 'Bedrock' },
     { value: 'openai-responses', label: 'OpenAI-Responses' },
     { value: 'ccr', label: 'CCR' },
-    { value: 'droid', label: 'Droid' }
+    { value: 'droid', label: 'Droid' },
+    { value: 'kiro', label: 'Kiro' }
   ]
 
   return platforms
@@ -2949,28 +3620,21 @@ const accountStats = computed(() => {
       const platformAccounts = accounts.value.filter((acc) => acc.platform === p.value)
 
       // 先筛选限流账户（优先级最高）
-      const rateLimitedAccounts = platformAccounts.filter((acc) => isAccountRateLimited(acc))
+      const rateLimitedAccounts = platformAccounts.filter(
+        (acc) => getAccountOverviewBucket(acc) === 'rateLimited'
+      )
 
-      // 正常: 非限流 && 激活 && 非阻止 && 可调度
-      const normal = platformAccounts.filter((acc) => {
-        const isRateLimited = isAccountRateLimited(acc)
-        const isBlocked = acc.status === 'blocked' || acc.status === 'unauthorized'
-        return !isRateLimited && acc.isActive && !isBlocked && acc.schedulable !== false
-      }).length
+      const normal = platformAccounts.filter(
+        (acc) => getAccountOverviewBucket(acc) === 'normal'
+      ).length
 
-      // 不可调度: 非限流 && 激活 && 非阻止 && 不可调度
-      const unschedulable = platformAccounts.filter((acc) => {
-        const isRateLimited = isAccountRateLimited(acc)
-        const isBlocked = acc.status === 'blocked' || acc.status === 'unauthorized'
-        return !isRateLimited && acc.isActive && !isBlocked && acc.schedulable === false
-      }).length
+      const unschedulable = platformAccounts.filter(
+        (acc) => getAccountOverviewBucket(acc) === 'unschedulable'
+      ).length
 
-      // 其他: 非限流的异常账户（未激活或被阻止）
-      const other = platformAccounts.filter((acc) => {
-        const isRateLimited = isAccountRateLimited(acc)
-        const isBlocked = acc.status === 'blocked' || acc.status === 'unauthorized'
-        return !isRateLimited && (!acc.isActive || isBlocked)
-      }).length
+      const other = platformAccounts.filter(
+        (acc) => getAccountOverviewBucket(acc) === 'other'
+      ).length
 
       const rateLimit0_1h = rateLimitedAccounts.filter((acc) => {
         const minutes = getRateLimitRemainingMinutes(acc)
@@ -3255,7 +3919,27 @@ const loadBalanceCacheForAccounts = async () => {
     return
   }
 
-  const platforms = Array.from(new Set(current.map((acc) => acc.platform).filter(Boolean)))
+  const supportedBalancePlatforms = [
+    'claude',
+    'claude-console',
+    'bedrock',
+    'gemini',
+    'openai',
+    'azure_openai',
+    'openai-responses',
+    'ccr',
+    'droid',
+    'gemini-api',
+    'kiro'
+  ]
+
+  const platforms = Array.from(
+    new Set(
+      current
+        .map((acc) => acc.platform)
+        .filter((platform) => platform && supportedBalancePlatforms.includes(platform))
+    )
+  )
   if (platforms.length === 0) {
     return
   }
@@ -3263,7 +3947,9 @@ const loadBalanceCacheForAccounts = async () => {
   const responses = await Promise.all(
     platforms.map(async (platform) => {
       try {
-        const res = await httpApis.getBalanceByPlatformApi(platform, { queryApi: false })
+        const res = await httpApis.getBalanceByPlatformApi(platform, {
+          queryApi: platform === 'kiro' ? true : false
+        })
         return { platform, success: !!res?.success, data: res?.data || [] }
       } catch (error) {
         console.debug(`Failed to load balance cache for ${platform}:`, error)
@@ -3417,6 +4103,11 @@ const loadAccounts = async (forceReload = false) => {
             const boundApiKeysCount = counts.droidAccountId?.[acc.id] || acc.boundApiKeysCount || 0
             return { ...acc, platform: 'droid', boundApiKeysCount }
           })
+          allAccounts.push(...items)
+          break
+        }
+        case 'kiro': {
+          const items = list.map((acc) => ({ ...acc, platform: 'kiro', boundApiKeysCount: 0 }))
           allAccounts.push(...items)
           break
         }
@@ -3863,8 +4554,11 @@ const getTempUnavailableTooltipContent = (tempUnavailable) => {
   if (!tempUnavailable) return ''
 
   const details = []
+  if (tempUnavailable.message) {
+    details.push(tempUnavailable.message)
+  }
   const statusCodeText = tempUnavailable.statusCode ? `HTTP ${tempUnavailable.statusCode}` : ''
-  const errorTypeText = tempUnavailable.errorType || 'upstream_error'
+  const errorTypeText = tempUnavailable.reason || tempUnavailable.errorType || 'upstream_error'
   details.push(`${errorTypeText}${statusCodeText ? ` (${statusCodeText})` : ''}`)
 
   const cooldownSeconds = getTempUnavailableCooldownSeconds(tempUnavailable)
@@ -3886,24 +4580,9 @@ const getTempUnavailableTooltipContent = (tempUnavailable) => {
 }
 
 // 检查账户是否被限流
-const isAccountRateLimited = (account) => {
-  if (!account) return false
+const isAccountRateLimited = (account) => isAccountRateLimitedFromUtility(account)
 
-  // 检查 rateLimitStatus
-  if (account.rateLimitStatus) {
-    if (typeof account.rateLimitStatus === 'string' && account.rateLimitStatus === 'limited') {
-      return true
-    }
-    if (
-      typeof account.rateLimitStatus === 'object' &&
-      account.rateLimitStatus.isRateLimited === true
-    ) {
-      return true
-    }
-  }
-
-  return false
-}
+const getAccountOverviewBucket = (account) => getAccountOverviewBucketFromUtility(account)
 
 // 获取限流剩余时间（分钟）
 const getRateLimitRemainingMinutes = (account) => {
@@ -3951,6 +4630,10 @@ const closeCreateAccountModal = () => {
 
 // 编辑账户
 const editAccount = (account) => {
+  if (!canEditAccount(account)) {
+    showToast('Kiro 账户暂不支持直接编辑', 'warning')
+    return
+  }
   editingAccount.value = account
   showEditAccountModal.value = true
 }
@@ -3991,6 +4674,8 @@ const resolveAccountDeleteEndpoint = (account) => {
       return `/admin/gemini-accounts/${account.id}`
     case 'droid':
       return `/admin/droid-accounts/${account.id}`
+    case 'kiro':
+      return `/admin/kiro-accounts/${account.id}`
     case 'gemini-api':
       return `/admin/gemini-api-accounts/${account.id}`
     default:
@@ -4008,6 +4693,10 @@ const performAccountDeletion = async (account) => {
 
 // 删除账户
 const deleteAccount = async (account) => {
+  if (!canDeleteAccount(account)) {
+    showToast('该账户暂不支持删除', 'warning')
+    return
+  }
   const boundKeys = getBoundApiKeysForAccount(account)
   const boundKeysCount = boundKeys.length
 
@@ -4057,6 +4746,8 @@ const batchDeleteAccounts = async () => {
   const targets = selectedAccounts.value
     .map((id) => accountsMap.get(id))
     .filter((account) => !!account)
+  const deletableTargets = targets.filter((account) => canDeleteAccount(account))
+  const skippedTargets = targets.filter((account) => !canDeleteAccount(account))
 
   if (targets.length === 0) {
     showToast('选中的账户已不存在', 'warning')
@@ -4065,8 +4756,16 @@ const batchDeleteAccounts = async () => {
     return
   }
 
-  let confirmMessage = `确定要删除选中的 ${targets.length} 个账户吗？此操作不可恢复。`
-  const boundInfo = targets
+  if (deletableTargets.length === 0) {
+    showToast('选中的账户均不支持删除', 'warning')
+    return
+  }
+
+  let confirmMessage = `确定要删除选中的 ${deletableTargets.length} 个账户吗？此操作不可恢复。`
+  if (skippedTargets.length > 0) {
+    confirmMessage += `\n\n⚠️ 已自动跳过 ${skippedTargets.length} 个当前暂不支持删除的账户。`
+  }
+  const boundInfo = deletableTargets
     .map((account) => ({ account, boundKeys: getBoundApiKeysForAccount(account) }))
     .filter((item) => item.boundKeys.length > 0)
 
@@ -4089,7 +4788,7 @@ const batchDeleteAccounts = async () => {
   let totalUnboundKeys = 0
   const failedDetails = []
 
-  for (const account of targets) {
+  for (const account of deletableTargets) {
     const result = await performAccountDeletion(account)
     if (result.success) {
       successCount += 1
@@ -4155,7 +4854,8 @@ const TOGGLE_SCHEDULABLE_ENDPOINT_MAP = {
   'openai-responses': (id) => `/admin/openai-responses-accounts/${id}/toggle-schedulable`,
   ccr: (id) => `/admin/ccr-accounts/${id}/toggle-schedulable`,
   droid: (id) => `/admin/droid-accounts/${id}/toggle-schedulable`,
-  'gemini-api': (id) => `/admin/gemini-api-accounts/${id}/toggle-schedulable`
+  'gemini-api': (id) => `/admin/gemini-api-accounts/${id}/toggle-schedulable`,
+  kiro: (id) => `/admin/kiro-accounts/${id}/toggle`
 }
 
 const resolveEndpointByPlatform = (mapping, platform, id) => {
@@ -4207,37 +4907,59 @@ const resetAccountStatus = async (account) => {
 
 // 切换调度状态
 const toggleSchedulable = async (account) => {
+  if (!canToggleSchedulable(account)) {
+    showToast('该账户暂不支持状态切换', 'warning')
+    return
+  }
   if (account.isTogglingSchedulable) return
   account.isTogglingSchedulable = true
 
-  const endpoint = resolveEndpointByPlatform(
-    TOGGLE_SCHEDULABLE_ENDPOINT_MAP,
-    account.platform,
-    account.id
-  )
-  if (!endpoint) {
-    showToast('该账户类型暂不支持调度控制', 'warning')
-    account.isTogglingSchedulable = false
-    return
-  }
+  try {
+    const endpoint = resolveEndpointByPlatform(
+      TOGGLE_SCHEDULABLE_ENDPOINT_MAP,
+      account.platform,
+      account.id
+    )
+    if (!endpoint) {
+      showToast('该账户类型暂不支持调度控制', 'warning')
+      return
+    }
 
-  const data = await httpApis.toggleAccountStatusApi(endpoint)
-  if (data.success) {
-    account.schedulable = data.schedulable
-    showToast(data.schedulable ? '已启用调度' : '已禁用调度', 'success')
-  } else {
-    showToast(data.message || '操作失败', 'error')
+    const data = await httpApis.toggleAccountStatusApi(endpoint)
+    if (data.success) {
+      if (isKiroAccount(account)) {
+        account.isActive = data.isActive
+        account.schedulable = data.schedulable
+        showToast(data.isActive ? '已启用 Kiro 账号' : '已停用 Kiro 账号', 'success')
+      } else {
+        account.schedulable = data.schedulable
+        showToast(data.schedulable ? '已启用调度' : '已禁用调度', 'success')
+      }
+    } else {
+      showToast(data.message || '操作失败', 'error')
+    }
+  } catch (error) {
+    showToast(error.message || '操作失败', 'error')
+  } finally {
+    account.isTogglingSchedulable = false
   }
-  account.isTogglingSchedulable = false
 }
 
 // 处理创建成功
-const handleCreateSuccess = () => {
+const handleCreateSuccess = (payload) => {
   showCreateAccountModal.value = false
-  showToast('账户创建成功', 'success')
+
+  if (payload?.platform === 'kiro' && payload?.nativeImport) {
+    showToast('Kiro 凭证导入请求已提交，请回到账户列表确认状态。', 'warning')
+  } else if (payload?.platform === 'kiro' && payload?.nativeSession) {
+    showToast('Kiro 登录会话已完成，账户列表已刷新。', 'success')
+  } else {
+    showToast('账户创建成功', 'success')
+  }
+
   // 清空缓存，因为可能涉及分组关系变化
   clearCache()
-  loadAccounts()
+  loadAccounts(true)
 }
 
 // 处理编辑成功
@@ -4314,6 +5036,17 @@ const getDroidAuthType = (account) => {
   }
 
   return 'OAuth'
+}
+
+const getKiroAuthType = (account) => {
+  const method =
+    typeof account?.authenticationMethod === 'string'
+      ? account.authenticationMethod.trim().toLowerCase()
+      : ''
+
+  if (method === 'idc') return 'AWS IDC'
+  if (method === 'manual') return 'Manual'
+  return 'Builder ID'
 }
 
 // 判断是否为 API Key 模式的 Droid 账号
@@ -4414,6 +5147,27 @@ const getClaudeAccountType = (account) => {
 // 获取停止调度的原因
 const getSchedulableReason = (account) => {
   if (account.schedulable !== false) return null
+
+  if (account.platform === 'kiro') {
+    if (account.statusDetail?.state === 'disabled') {
+      return '账号已停用'
+    }
+    if (account.statusDetail?.state === 'unauthorized') {
+      return account.errorMessage || '认证失效，需要重新登录'
+    }
+    if (account.statusDetail?.state === 'blocked') {
+      return account.errorMessage || '账号已封锁（403）'
+    }
+    if (account.statusDetail?.state === 'quota_exhausted') {
+      return 'Kiro 快照显示额度已用尽；实际摘流以运行时拒绝/限流为准'
+    }
+    if (account.statusDetail?.state === 'temp_unavailable') {
+      return getTempUnavailableTooltipContent(account.tempUnavailable) || '临时暂停'
+    }
+    if (account.statusDetail?.state === 'temp_error') {
+      return account.errorMessage || '临时异常（刷新或上游短时失败）'
+    }
+  }
 
   // Claude Console 账户的错误状态
   if (account.platform === 'claude-console') {
@@ -4670,104 +5424,14 @@ const getRoutingBlockReasonSummary = (account) => {
   return reasons.length > 0 ? reasons.join('；') : '无'
 }
 
-// 检查是否是配额超限状态（用于状态显示判断）
-const isQuotaExceeded = (account) => {
-  return (
-    account.quotaAutoStopped === 'true' ||
-    account.quotaAutoStopped === true ||
-    !!account.quotaStoppedAt
-  )
-}
-
 // 获取账户状态文本
-const getAccountStatusText = (account) => {
-  // 检查是否被封锁
-  if (account.status === 'blocked') return '已封锁'
-  // 检查是否未授权（401错误）
-  if (account.status === 'unauthorized') return '异常'
-  // 检查是否限流
-  if (
-    account.isRateLimited ||
-    account.status === 'rate_limited' ||
-    (account.rateLimitStatus && account.rateLimitStatus.isRateLimited) ||
-    account.rateLimitStatus === 'limited'
-  )
-    return '限流中'
-  if (account.tempUnavailable) return '临时暂停'
-  if (account.overloadStatus?.isOverloaded) return '过载保护中'
-  // 检查是否临时错误
-  if (account.status === 'temp_error') return '临时异常'
-  // 检查是否错误
-  if (account.status === 'error' || !account.isActive) return '错误'
-  // 配额超限时显示"正常"（不显示"已暂停"）
-  if (account.schedulable === false && !isQuotaExceeded(account)) return '已暂停'
-  // 否则正常（包括配额超限状态）
-  return '正常'
-}
+const getAccountStatusText = (account) => getAccountStatusTextFromUtility(account)
 
 // 获取账户状态样式类
-const getAccountStatusClass = (account) => {
-  if (account.status === 'blocked') {
-    return 'bg-red-100 text-red-800'
-  }
-  if (account.status === 'unauthorized') {
-    return 'bg-red-100 text-red-800'
-  }
-  if (
-    account.isRateLimited ||
-    account.status === 'rate_limited' ||
-    (account.rateLimitStatus && account.rateLimitStatus.isRateLimited) ||
-    account.rateLimitStatus === 'limited'
-  ) {
-    return 'bg-orange-100 text-orange-800'
-  }
-  if (account.tempUnavailable || account.overloadStatus?.isOverloaded) {
-    return 'bg-orange-100 text-orange-800'
-  }
-  if (account.status === 'temp_error') {
-    return 'bg-orange-100 text-orange-800'
-  }
-  if (account.status === 'error' || !account.isActive) {
-    return 'bg-red-100 text-red-800'
-  }
-  // 配额超限时显示绿色（正常）
-  if (account.schedulable === false && !isQuotaExceeded(account)) {
-    return 'bg-gray-100 text-gray-800'
-  }
-  return 'bg-green-100 text-green-800'
-}
+const getAccountStatusClass = (account) => getAccountStatusClassFromUtility(account)
 
 // 获取账户状态点样式类
-const getAccountStatusDotClass = (account) => {
-  if (account.status === 'blocked') {
-    return 'bg-red-500'
-  }
-  if (account.status === 'unauthorized') {
-    return 'bg-red-500'
-  }
-  if (
-    account.isRateLimited ||
-    account.status === 'rate_limited' ||
-    (account.rateLimitStatus && account.rateLimitStatus.isRateLimited) ||
-    account.rateLimitStatus === 'limited'
-  ) {
-    return 'bg-orange-500'
-  }
-  if (account.tempUnavailable || account.overloadStatus?.isOverloaded) {
-    return 'bg-orange-500'
-  }
-  if (account.status === 'temp_error') {
-    return 'bg-orange-500'
-  }
-  if (account.status === 'error' || !account.isActive) {
-    return 'bg-red-500'
-  }
-  // 配额超限时显示绿色（正常）
-  if (account.schedulable === false && !isQuotaExceeded(account)) {
-    return 'bg-gray-500'
-  }
-  return 'bg-green-500'
-}
+const getAccountStatusDotClass = (account) => getAccountStatusDotClassFromUtility(account)
 
 // 获取会话窗口百分比
 // const getSessionWindowPercentage = (account) => {
@@ -5152,6 +5816,10 @@ const isExpiringSoon = (expiresAt) => {
 
 // 开始编辑账户过期时间
 const startEditAccountExpiry = (account) => {
+  if (!canEditAccountExpiry(account)) {
+    showToast('Kiro 账户暂不支持直接编辑到期时间', 'warning')
+    return
+  }
   editingExpiryAccount.value = account
 }
 

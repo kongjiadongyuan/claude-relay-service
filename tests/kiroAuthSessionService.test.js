@@ -74,9 +74,15 @@ jest.mock('../src/utils/logger', () => ({
 
 jest.mock('../src/services/account/kiroOidcClient', () => ({
   BUILDER_ID_START_URL: 'https://view.awsapps.com/start',
+  DEFAULT_DEVICE_POLL_SECONDS: 5,
+  registerDeviceClient: jest.fn(),
+  startDeviceAuthorization: jest.fn(),
+  exchangeDeviceCode: jest.fn(),
   registerAuthCodeClient: jest.fn(),
   buildAuthorizationUrl: jest.fn(),
-  exchangeAuthCode: jest.fn()
+  exchangeAuthCode: jest.fn(),
+  fetchUserEmail: jest.fn(),
+  fetchProfileArn: jest.fn()
 }))
 
 describe('kiroAuthSessionService', () => {
@@ -110,6 +116,23 @@ describe('kiroAuthSessionService', () => {
     mockRedis.getClientSafe.mockImplementation(() => null)
 
     kiroOidcClient = require('../src/services/account/kiroOidcClient')
+    kiroOidcClient.registerDeviceClient.mockReset()
+    kiroOidcClient.registerDeviceClient.mockResolvedValue({
+      clientId: 'device-client-id',
+      clientSecret: 'device-client-secret',
+      clientSecretExpiresAt: '2099-01-01T00:00:00.000Z',
+      clientIdIssuedAt: '2026-04-18T00:00:00.000Z'
+    })
+    kiroOidcClient.startDeviceAuthorization.mockReset()
+    kiroOidcClient.startDeviceAuthorization.mockResolvedValue({
+      deviceCode: 'device-code',
+      userCode: 'ABCD-EFGH',
+      verificationUri: 'https://device.example.test/verify',
+      verificationUriComplete: 'https://device.example.test/verify?user_code=ABCD-EFGH',
+      expiresIn: 600,
+      interval: 5
+    })
+    kiroOidcClient.exchangeDeviceCode.mockReset()
     kiroOidcClient.registerAuthCodeClient.mockReset()
     kiroOidcClient.registerAuthCodeClient.mockResolvedValue({
       clientId: 'oidc-client-id',
@@ -120,6 +143,10 @@ describe('kiroAuthSessionService', () => {
     kiroOidcClient.buildAuthorizationUrl.mockReset()
     kiroOidcClient.buildAuthorizationUrl.mockReturnValue('https://oidc.example.test/authorize')
     kiroOidcClient.exchangeAuthCode.mockReset()
+    kiroOidcClient.fetchUserEmail.mockReset()
+    kiroOidcClient.fetchUserEmail.mockResolvedValue('')
+    kiroOidcClient.fetchProfileArn.mockReset()
+    kiroOidcClient.fetchProfileArn.mockResolvedValue('')
 
     kiroAccountService = require('../src/services/account/kiroAccountService')
     kiroAuthSessionService = require('../src/services/account/kiroAuthSessionService')
@@ -133,12 +160,12 @@ describe('kiroAuthSessionService', () => {
       mode: 'auth_code',
       name: 'Kiro Builder',
       region: 'us-east-1',
-      publicBaseUrl: 'https://admin.example.test'
+      publicBaseUrl: 'http://localhost:3011'
     })
 
     expect(kiroOidcClient.registerAuthCodeClient).toHaveBeenCalledWith({
       region: 'us-east-1',
-      redirectUri: 'https://admin.example.test/admin/kiro-accounts/oauth/callback?sessionId=kiro_sess_1712345678901',
+      redirectUri: 'http://127.0.0.1:3011/oauth/callback',
       issuerUrl: 'https://view.awsapps.com/start'
     })
 
@@ -146,8 +173,8 @@ describe('kiroAuthSessionService', () => {
       expect.objectContaining({
         region: 'us-east-1',
         clientId: 'oidc-client-id',
-        redirectUri: 'https://admin.example.test/admin/kiro-accounts/oauth/callback?sessionId=kiro_sess_1712345678901',
-        state: expect.any(String),
+        redirectUri: 'http://127.0.0.1:3011/oauth/callback',
+        state: expect.stringMatching(/^kiro_sess_1712345678901:/),
         codeChallenge: expect.any(String)
       })
     )
@@ -164,9 +191,9 @@ describe('kiroAuthSessionService', () => {
         startUrl: 'https://view.awsapps.com/start',
         authUrl: 'https://oidc.example.test/authorize',
         expiresAt: expect.any(String),
-        redirectUri: 'https://admin.example.test/admin/kiro-accounts/oauth/callback?sessionId=kiro_sess_1712345678901',
+        redirectUri: 'http://127.0.0.1:3011/oauth/callback',
         issuerUrl: 'https://view.awsapps.com/start',
-        state: expect.any(String),
+        state: expect.stringMatching(/^kiro_sess_1712345678901:/),
         codeVerifier: expect.any(String),
         codeChallenge: expect.any(String),
         clientId: 'oidc-client-id',
@@ -191,6 +218,22 @@ describe('kiroAuthSessionService', () => {
     expect(session).not.toHaveProperty('state')
     expect(session).not.toHaveProperty('codeVerifier')
     expect(session).not.toHaveProperty('clientSecret')
+  })
+
+  test('defaults auth-code redirect uris to a loopback callback when no public base url is provided', async () => {
+    jest.spyOn(Date, 'now').mockReturnValue(17123456789015)
+
+    await kiroAuthSessionService.startLoginSession({
+      method: 'builder_id',
+      mode: 'auth_code',
+      name: 'Local Builder'
+    })
+
+    expect(kiroOidcClient.registerAuthCodeClient).toHaveBeenCalledWith(
+      expect.objectContaining({
+        redirectUri: 'http://127.0.0.1:3000/oauth/callback'
+      })
+    )
   })
 
   test('imports manual credentials by creating a persisted created-state account', async () => {
@@ -245,6 +288,424 @@ describe('kiroAuthSessionService', () => {
     expect(mockRedis.setKiroAccount).not.toHaveBeenCalled()
   })
 
+  test('creates an IDC device-code session with verification metadata and polling state', async () => {
+    jest.spyOn(Date, 'now').mockReturnValue(1712345678904)
+
+    const session = await kiroAuthSessionService.startLoginSession({
+      method: 'idc',
+      mode: 'device_code',
+      name: 'IDC Device Flow',
+      description: 'AWS IDC tenant login',
+      accountType: 'group',
+      groupId: 'group_1',
+      groupIds: ['group_1'],
+      startUrl: 'https://d-example.awsapps.com/start',
+      region: 'us-west-2'
+    })
+
+    expect(kiroOidcClient.registerDeviceClient).toHaveBeenCalledWith({
+      region: 'us-west-2'
+    })
+    expect(kiroOidcClient.startDeviceAuthorization).toHaveBeenCalledWith({
+      region: 'us-west-2',
+      clientId: 'device-client-id',
+      clientSecret: 'device-client-secret',
+      startUrl: 'https://d-example.awsapps.com/start'
+    })
+
+    expect(mockRedis.setKiroLoginSession).toHaveBeenCalledWith(
+      'kiro_sess_1712345678904',
+      expect.objectContaining({
+        sessionId: 'kiro_sess_1712345678904',
+        status: 'pending',
+        method: 'idc',
+        mode: 'device_code',
+        name: 'IDC Device Flow',
+        description: 'AWS IDC tenant login',
+        accountType: 'group',
+        groupId: 'group_1',
+        groupIds: ['group_1'],
+        startUrl: 'https://d-example.awsapps.com/start',
+        region: 'us-west-2',
+        authUrl: 'https://device.example.test/verify?user_code=ABCD-EFGH',
+        verificationUrl: 'https://device.example.test/verify',
+        verificationUri: 'https://device.example.test/verify',
+        verificationUriComplete: 'https://device.example.test/verify?user_code=ABCD-EFGH',
+        userCode: 'ABCD-EFGH',
+        deviceCode: 'device-code',
+        clientId: 'device-client-id',
+        clientSecret: 'device-client-secret',
+        intervalSeconds: 5,
+        nextPollAt: '2024-04-05T19:34:43.904Z',
+        expiresAt: '2024-04-05T19:44:38.904Z'
+      }),
+      900
+    )
+
+    expect(session).toEqual(
+      expect.objectContaining({
+        sessionId: 'kiro_sess_1712345678904',
+        status: 'pending',
+        method: 'idc',
+        mode: 'device_code',
+        authUrl: 'https://device.example.test/verify?user_code=ABCD-EFGH',
+        verificationUrl: 'https://device.example.test/verify',
+        verificationUri: 'https://device.example.test/verify',
+        verificationUriComplete: 'https://device.example.test/verify?user_code=ABCD-EFGH',
+        userCode: 'ABCD-EFGH',
+        intervalSeconds: 5,
+        nextPollAt: '2024-04-05T19:34:43.904Z'
+      })
+    )
+    expect(session).not.toHaveProperty('deviceCode')
+    expect(session).not.toHaveProperty('clientSecret')
+  })
+
+  test('creates a Builder ID device-code session without requiring a start url', async () => {
+    jest.spyOn(Date, 'now').mockReturnValue(17123456789045)
+
+    const session = await kiroAuthSessionService.startLoginSession({
+      method: 'builder_id',
+      mode: 'device_code',
+      name: 'Builder Device Flow',
+      description: 'Builder device authorization',
+      accountType: 'shared',
+      region: 'us-east-1'
+    })
+
+    expect(kiroOidcClient.registerDeviceClient).toHaveBeenCalledWith({
+      region: 'us-east-1'
+    })
+    expect(kiroOidcClient.startDeviceAuthorization).toHaveBeenCalledWith({
+      region: 'us-east-1',
+      clientId: 'device-client-id',
+      clientSecret: 'device-client-secret',
+      startUrl: 'https://view.awsapps.com/start'
+    })
+
+    expect(mockRedis.setKiroLoginSession).toHaveBeenCalledWith(
+      'kiro_sess_17123456789045',
+      expect.objectContaining({
+        sessionId: 'kiro_sess_17123456789045',
+        status: 'pending',
+        method: 'builder_id',
+        mode: 'device_code',
+        name: 'Builder Device Flow',
+        description: 'Builder device authorization',
+        accountType: 'shared',
+        startUrl: 'https://view.awsapps.com/start',
+        region: 'us-east-1',
+        verificationUri: 'https://device.example.test/verify',
+        verificationUriComplete: 'https://device.example.test/verify?user_code=ABCD-EFGH',
+        userCode: 'ABCD-EFGH'
+      }),
+      900
+    )
+
+    expect(session).toEqual(
+      expect.objectContaining({
+        sessionId: 'kiro_sess_17123456789045',
+        status: 'pending',
+        method: 'builder_id',
+        mode: 'device_code',
+        startUrl: 'https://view.awsapps.com/start',
+        verificationUri: 'https://device.example.test/verify',
+        verificationUriComplete: 'https://device.example.test/verify?user_code=ABCD-EFGH',
+        userCode: 'ABCD-EFGH'
+      })
+    )
+  })
+
+  test('keeps a device-code session pending when the upstream exchange is still awaiting authorization', async () => {
+    await mockRedis.setKiroLoginSession('sess_device_pending', {
+      sessionId: 'sess_device_pending',
+      status: 'pending',
+      method: 'idc',
+      mode: 'device_code',
+      name: 'IDC Pending Flow',
+      region: 'us-west-2',
+      startUrl: 'https://d-example.awsapps.com/start',
+      deviceCode: 'device-code',
+      clientId: 'device-client-id',
+      clientSecret: 'device-client-secret',
+      intervalSeconds: 5,
+      nextPollAt: '2024-04-05T19:34:40.000Z',
+      expiresAt: '2099-01-01T00:00:00.000Z'
+    })
+
+    kiroOidcClient.exchangeDeviceCode.mockResolvedValue({
+      status: 'authorization_pending'
+    })
+
+    const result = await kiroAuthSessionService.getLoginSessionStatus('sess_device_pending', {
+      now: Date.parse('2024-04-05T19:34:45.000Z')
+    })
+
+    expect(kiroOidcClient.exchangeDeviceCode).toHaveBeenCalledWith({
+      region: 'us-west-2',
+      clientId: 'device-client-id',
+      clientSecret: 'device-client-secret',
+      deviceCode: 'device-code'
+    })
+    expect(mockRedis.updateKiroLoginSession).toHaveBeenCalledWith(
+      'sess_device_pending',
+      expect.objectContaining({
+        status: 'pending',
+        lastPollStatus: 'authorization_pending',
+        lastPollAt: '2024-04-05T19:34:45.000Z',
+        nextPollAt: '2024-04-05T19:34:50.000Z'
+      })
+    )
+    expect(result).toEqual(
+      expect.objectContaining({
+        sessionId: 'sess_device_pending',
+        status: 'pending',
+        lastPollStatus: 'authorization_pending',
+        nextPollAt: '2024-04-05T19:34:50.000Z'
+      })
+    )
+  })
+
+  test('backs off the next device-code poll when upstream asks for slow_down', async () => {
+    await mockRedis.setKiroLoginSession('sess_device_slow', {
+      sessionId: 'sess_device_slow',
+      status: 'pending',
+      method: 'idc',
+      mode: 'device_code',
+      region: 'us-west-2',
+      startUrl: 'https://d-example.awsapps.com/start',
+      deviceCode: 'device-code',
+      clientId: 'device-client-id',
+      clientSecret: 'device-client-secret',
+      intervalSeconds: 5,
+      nextPollAt: '2024-04-05T19:34:40.000Z',
+      expiresAt: '2099-01-01T00:00:00.000Z'
+    })
+
+    kiroOidcClient.exchangeDeviceCode.mockResolvedValue({
+      status: 'slow_down'
+    })
+
+    const result = await kiroAuthSessionService.getLoginSessionStatus('sess_device_slow', {
+      now: Date.parse('2024-04-05T19:34:45.000Z')
+    })
+
+    expect(mockRedis.updateKiroLoginSession).toHaveBeenCalledWith(
+      'sess_device_slow',
+      expect.objectContaining({
+        status: 'pending',
+        lastPollStatus: 'slow_down',
+        intervalSeconds: 10,
+        nextPollAt: '2024-04-05T19:34:55.000Z'
+      })
+    )
+    expect(result).toEqual(
+      expect.objectContaining({
+        sessionId: 'sess_device_slow',
+        status: 'pending',
+        lastPollStatus: 'slow_down',
+        intervalSeconds: 10,
+        nextPollAt: '2024-04-05T19:34:55.000Z'
+      })
+    )
+  })
+
+  test('normalizes stored device-code poll intervals back into numbers when sessions are reloaded', async () => {
+    await mockRedis.setKiroLoginSession('sess_device_string_interval', {
+      sessionId: 'sess_device_string_interval',
+      status: 'pending',
+      method: 'builder_id',
+      mode: 'device_code',
+      region: 'us-east-1',
+      startUrl: 'https://view.awsapps.com/start',
+      deviceCode: 'device-code',
+      clientId: 'device-client-id',
+      clientSecret: 'device-client-secret',
+      intervalSeconds: '5',
+      nextPollAt: '2099-01-01T00:00:00.000Z',
+      expiresAt: '2099-01-01T00:10:00.000Z'
+    })
+
+    const result = await kiroAuthSessionService.getLoginSessionStatus(
+      'sess_device_string_interval',
+      {
+        now: Date.parse('2024-04-05T19:34:41.000Z')
+      }
+    )
+
+    expect(result).toEqual(
+      expect.objectContaining({
+        sessionId: 'sess_device_string_interval',
+        status: 'pending',
+        intervalSeconds: 5
+      })
+    )
+  })
+
+  test('completes a device-code session when polling returns tokens and persists the canonical account payload', async () => {
+    jest.spyOn(Date, 'now').mockReturnValue(1712345678912)
+
+    await mockRedis.setKiroLoginSession('sess_device_success', {
+      sessionId: 'sess_device_success',
+      status: 'pending',
+      method: 'idc',
+      mode: 'device_code',
+      name: 'IDC Success Flow',
+      description: 'Device authorization success',
+      accountType: 'group',
+      groupId: 'group_1',
+      groupIds: ['group_1'],
+      region: 'us-west-2',
+      startUrl: 'https://d-example.awsapps.com/start',
+      deviceCode: 'device-code',
+      clientId: 'device-client-id',
+      clientSecret: 'device-client-secret',
+      intervalSeconds: 5,
+      nextPollAt: '2024-04-05T19:34:40.000Z',
+      expiresAt: '2099-01-01T00:00:00.000Z'
+    })
+
+    kiroOidcClient.exchangeDeviceCode.mockResolvedValue({
+      status: 'success',
+      data: {
+        accessToken: 'device-access-token',
+        refreshToken: 'device-refresh-token',
+        expiresIn: 3600
+      }
+    })
+
+    const upsertFromAuthSessionSpy = jest
+      .spyOn(kiroAccountService, 'upsertFromAuthSession')
+      .mockResolvedValue({
+        id: 'kiro_device_completed_1',
+        authenticationMethod: 'idc'
+      })
+
+    const result = await kiroAuthSessionService.getLoginSessionStatus('sess_device_success', {
+      now: Date.parse('2024-04-05T19:34:45.000Z')
+    })
+
+    expect(upsertFromAuthSessionSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        authenticationMethod: 'idc',
+        method: 'idc',
+        name: 'IDC Success Flow',
+        description: 'Device authorization success',
+        accountType: 'group',
+        groupId: 'group_1',
+        groupIds: ['group_1'],
+        status: 'active',
+        schedulable: 'true',
+        accessToken: 'device-access-token',
+        refreshToken: 'device-refresh-token',
+        tokenExpiresAt: '2024-04-05T20:34:45.000Z',
+        clientId: 'device-client-id',
+        clientSecret: 'device-client-secret',
+        region: 'us-west-2',
+        startUrl: 'https://d-example.awsapps.com/start'
+      })
+    )
+
+    expect(mockRedis.updateKiroLoginSession).toHaveBeenCalledWith(
+      'sess_device_success',
+      expect.objectContaining({
+        status: 'completed',
+        accountId: 'kiro_device_completed_1',
+        completedAt: '2024-04-05T19:34:45.000Z',
+        tokenExpiresAt: '2024-04-05T20:34:45.000Z',
+        error: '',
+        lastPollStatus: 'success',
+        lastPollAt: '2024-04-05T19:34:45.000Z',
+        clientSecret: ''
+      })
+    )
+
+    expect(result).toEqual(
+      expect.objectContaining({
+        sessionId: 'sess_device_success',
+        status: 'completed',
+        accountId: 'kiro_device_completed_1'
+      })
+    )
+  })
+
+  test('completes a Builder ID device-code session without attempting profile discovery', async () => {
+    await mockRedis.setKiroLoginSession('sess_builder_device_success', {
+      sessionId: 'sess_builder_device_success',
+      status: 'pending',
+      method: 'builder_id',
+      mode: 'device_code',
+      name: 'Builder Device Success',
+      description: 'Builder device authorization success',
+      accountType: 'shared',
+      region: 'us-east-1',
+      startUrl: 'https://view.awsapps.com/start',
+      deviceCode: 'device-code',
+      clientId: 'device-client-id',
+      clientSecret: 'device-client-secret',
+      intervalSeconds: 5,
+      nextPollAt: '2024-04-05T19:34:40.000Z',
+      expiresAt: '2099-01-01T00:00:00.000Z'
+    })
+
+    kiroOidcClient.exchangeDeviceCode.mockResolvedValue({
+      status: 'success',
+      data: {
+        accessToken: 'builder-device-access-token',
+        refreshToken: 'builder-device-refresh-token',
+        expiresIn: 3600
+      }
+    })
+    kiroOidcClient.fetchUserEmail.mockResolvedValue('builder@example.test')
+
+    const upsertFromAuthSessionSpy = jest
+      .spyOn(kiroAccountService, 'upsertFromAuthSession')
+      .mockResolvedValue({
+        id: 'kiro_builder_device_completed_1',
+        authenticationMethod: 'builder_id'
+      })
+
+    const result = await kiroAuthSessionService.getLoginSessionStatus(
+      'sess_builder_device_success',
+      {
+        now: Date.parse('2024-04-05T19:34:45.000Z')
+      }
+    )
+
+    expect(kiroOidcClient.fetchUserEmail).toHaveBeenCalledWith({
+      accessToken: 'builder-device-access-token',
+      clientId: 'device-client-id',
+      refreshToken: 'builder-device-refresh-token',
+      region: 'us-east-1'
+    })
+    expect(kiroOidcClient.fetchProfileArn).not.toHaveBeenCalled()
+    expect(upsertFromAuthSessionSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        authenticationMethod: 'builder_id',
+        method: 'builder_id',
+        name: 'Builder Device Success',
+        description: 'Builder device authorization success',
+        status: 'active',
+        schedulable: 'true',
+        accessToken: 'builder-device-access-token',
+        refreshToken: 'builder-device-refresh-token',
+        tokenExpiresAt: '2024-04-05T20:34:45.000Z',
+        clientId: 'device-client-id',
+        clientSecret: 'device-client-secret',
+        region: 'us-east-1',
+        startUrl: 'https://view.awsapps.com/start',
+        ownerEmail: 'builder@example.test'
+      })
+    )
+    expect(result).toEqual(
+      expect.objectContaining({
+        sessionId: 'sess_builder_device_success',
+        status: 'completed',
+        accountId: 'kiro_builder_device_completed_1'
+      })
+    )
+  })
+
   test('adds a numeric suffix when the base session id already exists', async () => {
     jest.spyOn(Date, 'now').mockReturnValue(1712345678905)
 
@@ -277,10 +738,10 @@ describe('kiroAuthSessionService', () => {
       method: 'builder_id',
       mode: 'auth_code',
       name: 'Browser Flow',
-      state: 'expected-state',
+      state: 'sess_123:expected-state',
       codeVerifier: 'stored-code-verifier',
       codeChallenge: 'stored-code-challenge',
-      redirectUri: 'https://admin.example.test/admin/kiro-accounts/oauth/callback?sessionId=sess_123',
+      redirectUri: 'http://127.0.0.1:3011/oauth/callback',
       clientId: 'oidc-client-id',
       clientSecret: 'oidc-client-secret',
       expiresAt: '2099-01-01T00:00:00.000Z'
@@ -288,7 +749,7 @@ describe('kiroAuthSessionService', () => {
 
     const result = await kiroAuthSessionService.completeLoginSession({
       sessionId: 'sess_123',
-      query: { code: 'auth-code', state: 'wrong-state' }
+      query: { code: 'auth-code', state: 'sess_123:wrong-state' }
     })
 
     expect(kiroOidcClient.exchangeAuthCode).not.toHaveBeenCalled()
@@ -324,10 +785,10 @@ describe('kiroAuthSessionService', () => {
       name: 'Browser Flow',
       region: 'us-east-1',
       startUrl: 'https://view.awsapps.com/start',
-      state: 'opaque-state',
+      state: 'sess_456:opaque-state',
       codeVerifier: 'stored-code-verifier',
       codeChallenge: 'stored-code-challenge',
-      redirectUri: 'https://admin.example.test/admin/kiro-accounts/oauth/callback?sessionId=sess_456',
+      redirectUri: 'http://127.0.0.1:3011/oauth/callback',
       clientId: 'oidc-client-id',
       clientSecret: 'oidc-client-secret',
       expiresAt: '2099-01-01T00:00:00.000Z'
@@ -348,7 +809,7 @@ describe('kiroAuthSessionService', () => {
 
     const result = await kiroAuthSessionService.completeLoginSession({
       sessionId: 'sess_456',
-      query: { code: 'auth-code', state: 'opaque-state' }
+      query: { code: 'auth-code', state: 'sess_456:opaque-state' }
     })
 
     expect(kiroOidcClient.exchangeAuthCode).toHaveBeenCalledWith({
@@ -357,7 +818,7 @@ describe('kiroAuthSessionService', () => {
       clientSecret: 'oidc-client-secret',
       code: 'auth-code',
       codeVerifier: 'stored-code-verifier',
-      redirectUri: 'https://admin.example.test/admin/kiro-accounts/oauth/callback?sessionId=sess_456'
+      redirectUri: 'http://127.0.0.1:3011/oauth/callback'
     })
 
     expect(upsertFromAuthSessionSpy).toHaveBeenCalledWith(
@@ -366,8 +827,8 @@ describe('kiroAuthSessionService', () => {
         method: 'builder_id',
         name: 'Browser Flow',
         accountType: 'shared',
-        status: 'created',
-        schedulable: 'false',
+        status: 'active',
+        schedulable: 'true',
         accessToken: 'access-token',
         refreshToken: 'refresh-token',
         tokenExpiresAt: '2024-04-05T20:34:38.910Z',
@@ -400,6 +861,99 @@ describe('kiroAuthSessionService', () => {
     )
   })
 
+  test('does not invent token expiry metadata when the auth-code exchange omits expiresIn', async () => {
+    await mockRedis.setKiroLoginSession('sess_no_expiry', {
+      sessionId: 'sess_no_expiry',
+      status: 'pending',
+      method: 'builder_id',
+      mode: 'auth_code',
+      name: 'No Expiry Flow',
+      region: 'us-east-1',
+      startUrl: 'https://view.awsapps.com/start',
+      state: 'sess_no_expiry:opaque-state',
+      codeVerifier: 'stored-code-verifier',
+      redirectUri: 'http://127.0.0.1:3011/oauth/callback',
+      clientId: 'oidc-client-id',
+      clientSecret: 'oidc-client-secret',
+      expiresAt: '2099-01-01T00:00:00.000Z'
+    })
+
+    kiroOidcClient.exchangeAuthCode.mockResolvedValue({
+      accessToken: 'access-token',
+      refreshToken: 'refresh-token'
+    })
+
+    const upsertFromAuthSessionSpy = jest
+      .spyOn(kiroAccountService, 'upsertFromAuthSession')
+      .mockResolvedValue({ id: 'kiro_completed_2', authenticationMethod: 'builder_id' })
+
+    await kiroAuthSessionService.completeLoginSession({
+      sessionId: 'sess_no_expiry',
+      query: { code: 'auth-code', state: 'sess_no_expiry:opaque-state' }
+    })
+
+    expect(upsertFromAuthSessionSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tokenExpiresAt: ''
+      })
+    )
+
+    expect(mockRedis.updateKiroLoginSession).toHaveBeenCalledWith(
+      'sess_no_expiry',
+      expect.objectContaining({
+        tokenExpiresAt: ''
+      })
+    )
+  })
+
+  test('resolves the target session from state when the callback omits sessionId', async () => {
+    jest.spyOn(Date, 'now').mockReturnValue(1712345678911)
+
+    await mockRedis.setKiroLoginSession('sess_state_lookup', {
+      sessionId: 'sess_state_lookup',
+      status: 'pending',
+      method: 'builder_id',
+      mode: 'auth_code',
+      name: 'State Lookup Flow',
+      region: 'us-east-1',
+      startUrl: 'https://view.awsapps.com/start',
+      state: 'sess_state_lookup:opaque-state',
+      codeVerifier: 'stored-code-verifier',
+      redirectUri: 'http://127.0.0.1:3011/oauth/callback',
+      clientId: 'oidc-client-id',
+      clientSecret: 'oidc-client-secret',
+      expiresAt: '2099-01-01T00:00:00.000Z'
+    })
+
+    kiroOidcClient.exchangeAuthCode.mockResolvedValue({
+      accessToken: 'access-token',
+      refreshToken: 'refresh-token',
+      expiresIn: 3600
+    })
+
+    jest.spyOn(kiroAccountService, 'upsertFromAuthSession').mockResolvedValue({
+      id: 'kiro_completed_state',
+      authenticationMethod: 'builder_id'
+    })
+
+    const result = await kiroAuthSessionService.completeLoginSession({
+      query: { code: 'auth-code', state: 'sess_state_lookup:opaque-state' }
+    })
+
+    expect(kiroOidcClient.exchangeAuthCode).toHaveBeenCalledWith(
+      expect.objectContaining({
+        redirectUri: 'http://127.0.0.1:3011/oauth/callback'
+      })
+    )
+    expect(result).toEqual(
+      expect.objectContaining({
+        sessionId: 'sess_state_lookup',
+        status: 'completed',
+        accountId: 'kiro_completed_state'
+      })
+    )
+  })
+
   test('returns expired when redis has no stored session record', async () => {
     await expect(kiroAuthSessionService.getLoginSessionStatus('sess_missing')).resolves.toEqual({
       sessionId: 'sess_missing',
@@ -407,6 +961,24 @@ describe('kiroAuthSessionService', () => {
     })
 
     expect(mockRedis.getKiroLoginSession).toHaveBeenCalledWith('sess_missing')
+  })
+
+  test('does not leak placeholder example.invalid URLs from the pending-session helper', () => {
+    const session = kiroAuthSessionService._test.buildPendingSession({
+      method: 'builder_id',
+      mode: 'auth_code',
+      name: 'Pending Session',
+      now: 1712345678900,
+      sessionId: 'sess_pending'
+    })
+
+    expect(session).toEqual(
+      expect.objectContaining({
+        sessionId: 'sess_pending',
+        authUrl: '',
+        verificationUrl: ''
+      })
+    )
   })
 })
 

@@ -83,6 +83,24 @@ describe('kiroRefreshService', () => {
     expect(kiroAccountService.refreshAccountIfNeeded).not.toHaveBeenCalled()
   })
 
+  test('retries temp_error accounts that are back inside the refresh loop after token expiry', async () => {
+    kiroAccountService.reconcileAllAccountStates.mockResolvedValue([
+      {
+        id: 'kiro-temp-error',
+        isActive: true,
+        schedulable: false,
+        status: 'temp_error',
+        tokenExpiresAt: '2026-04-16T11:59:00.000Z'
+      }
+    ])
+
+    await kiroRefreshService.runRefreshSweep()
+
+    expect(kiroAccountService.refreshAccountIfNeeded).toHaveBeenCalledWith('kiro-temp-error', {
+      now: Date.parse('2026-04-16T12:00:00.000Z')
+    })
+  })
+
   test('skips overlapping refresh sweeps while one is already running', async () => {
     let releaseSweep
     const firstSweep = new Promise((resolve) => {

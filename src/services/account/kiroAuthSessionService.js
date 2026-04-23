@@ -6,9 +6,11 @@ const kiroAccountService = require('./kiroAccountService')
 const kiroOidcClient = require('./kiroOidcClient')
 
 const LOGIN_SESSION_TTL_SECONDS = 900
-const DEFAULT_PUBLIC_BASE_URL = 'http://localhost:3000'
-const DEFAULT_KIRO_REGION = 'us-east-1'
-const KIRO_OAUTH_CALLBACK_PATH = '/admin/kiro-accounts/oauth/callback'
+const DEFAULT_OIDC_REGION = 'us-east-1'
+const BUILDER_ID_AUTH_CODE_SCOPES =
+  'codewhisperer:completions,codewhisperer:analysis,codewhisperer:conversations'
+const IDC_AUTH_CODE_SCOPES =
+  'codewhisperer:completions,codewhisperer:analysis,codewhisperer:conversations,codewhisperer:transformations,codewhisperer:taskassist'
 
 function createHttpError(message, statusCode = 400) {
   const error = new Error(message)
@@ -34,6 +36,17 @@ function normalizeStoredStatus(value, fallback = 'pending') {
   return normalized || fallback
 }
 
+function normalizeAuthenticationMethod(value) {
+  const normalized = trimString(value).toLowerCase()
+  if (normalized === 'builder-id' || normalized === 'builder_id') {
+    return 'builder_id'
+  }
+  if (normalized === 'idc') {
+    return 'idc'
+  }
+  return normalized || 'manual'
+}
+
 function isStoredSessionMissing(session) {
   return !session || typeof session !== 'object' || !trimString(session.sessionId)
 }
@@ -44,28 +57,86 @@ function isSessionExpired(session, now = Date.now()) {
 }
 
 function buildAuthUrl(sessionId, mode) {
-  if (mode === 'device_code') {
-    return ''
-  }
-
-  return `https://example.invalid/authorize?sessionId=${encodeURIComponent(sessionId)}`
+  void sessionId
+  void mode
+  return ''
 }
 
 function buildVerificationUrl(sessionId, mode) {
-  if (mode !== 'device_code') {
+  void sessionId
+  void mode
+  return ''
+}
+
+function createOpaqueString(bytes = 32) {
+  return crypto.randomBytes(bytes).toString('base64url')
+}
+
+function createPkcePair() {
+  const codeVerifier = createOpaqueString(32)
+  const codeChallenge = crypto.createHash('sha256').update(codeVerifier).digest('base64url')
+  return { codeVerifier, codeChallenge }
+}
+
+function resolveLoopbackCallbackBaseUrl(value) {
+  const normalized = trimString(
+    value || process.env.KIRO_OAUTH_BASE_URL || process.env.PUBLIC_BASE_URL
+  )
+  if (!normalized) {
+    return 'http://127.0.0.1:3000'
+  }
+
+  try {
+    const parsed = new URL(normalized)
+    const explicitPort = trimString(parsed.port)
+    if (explicitPort) {
+      return `http://127.0.0.1:${explicitPort}`
+    }
+
+    if (parsed.protocol === 'http:') {
+      return 'http://127.0.0.1:80'
+    }
+
+    if (parsed.protocol === 'https:') {
+      return 'http://127.0.0.1:443'
+    }
+  } catch {
+    // Fall through to the default loopback callback base URL.
+  }
+
+  return 'http://127.0.0.1:3000'
+}
+
+function buildAuthCodeRedirectUri(publicBaseUrl) {
+  const resolvedBaseUrl = resolveLoopbackCallbackBaseUrl(publicBaseUrl)
+  return `${resolvedBaseUrl}/oauth/callback`
+}
+
+function buildState(sessionId) {
+  return `${sessionId}:${createOpaqueString(16)}`
+}
+
+function extractSessionIdFromState(state) {
+  const normalized = trimString(state)
+  if (!normalized) {
     return ''
   }
 
-  return `https://example.invalid/device?sessionId=${encodeURIComponent(sessionId)}`
+  const separatorIndex = normalized.indexOf(':')
+  if (separatorIndex <= 0) {
+    return ''
+  }
+
+  return normalized.slice(0, separatorIndex)
 }
 
-function buildTransientSessionClears() {
-  return {
-    state: '',
-    codeVerifier: '',
-    codeChallenge: '',
-    clientSecret: ''
+function computeTokenExpiresAt(expiresIn, now = Date.now()) {
+  const expiresInSeconds = Number(expiresIn)
+  if (!Number.isFinite(expiresInSeconds) || expiresInSeconds <= 0) {
+    return ''
   }
+
+  return new Date(now + expiresInSeconds * 1000).toISOString()
 }
 
 function toPublicLoginSession(session, overrides = {}) {
@@ -85,17 +156,36 @@ function toPublicLoginSession(session, overrides = {}) {
     'method',
     'mode',
     'name',
+    'description',
+    'accountType',
+    'groupId',
+    'groupIds',
     'startUrl',
     'region',
     'authUrl',
     'verificationUrl',
+    'verificationUri',
+    'verificationUriComplete',
+    'userCode',
+    'intervalSeconds',
+    'lastPollAt',
+    'lastPollStatus',
+    'nextPollAt',
+    'createdAt',
+    'completedAt',
     'expiresAt',
     'accountId',
-    'error'
+    'error',
+    'tokenExpiresAt'
   ]
 
   for (const field of optionalFields) {
     if (merged[field] !== undefined) {
+      if (field === 'intervalSeconds') {
+        payload[field] = normalizePollIntervalSeconds(merged[field])
+        continue
+      }
+
       payload[field] = merged[field]
     }
   }
@@ -119,21 +209,29 @@ function resolveUpdatedSession(storedSession, updatedSession, overrides = {}) {
   }
 }
 
-function buildPendingSession(
-  {
-    method,
-    mode,
-    name,
-    startUrl,
-    region,
-    authUrl,
-    verificationUrl,
-    now = Date.now(),
-    sessionId,
-    ...privateFields
-  },
-  overrides = {}
-) {
+function normalizePollIntervalSeconds(value) {
+  const fallback = Number(kiroOidcClient.DEFAULT_DEVICE_POLL_SECONDS) || 5
+  const parsed = Number(value)
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return fallback
+  }
+
+  return Math.max(fallback, Math.trunc(parsed))
+}
+
+function computeNextPollAt(now, intervalSeconds) {
+  return new Date(now + normalizePollIntervalSeconds(intervalSeconds) * 1000).toISOString()
+}
+
+function buildPendingSession({
+  method,
+  mode,
+  name,
+  startUrl,
+  region,
+  now = Date.now(),
+  sessionId
+}) {
   const resolvedSessionId = sessionId || `kiro_sess_${now}`
 
   return {
@@ -144,109 +242,13 @@ function buildPendingSession(
     name: trimString(name),
     startUrl: trimString(startUrl),
     region: trimString(region),
-    authUrl: typeof authUrl === 'string' ? authUrl : buildAuthUrl(resolvedSessionId, mode),
-    verificationUrl:
-      typeof verificationUrl === 'string' ? verificationUrl : buildVerificationUrl(resolvedSessionId, mode),
+    authUrl: buildAuthUrl(resolvedSessionId, mode),
+    verificationUrl: buildVerificationUrl(resolvedSessionId, mode),
     createdAt: new Date(now).toISOString(),
     expiresAt: new Date(now + LOGIN_SESSION_TTL_SECONDS * 1000).toISOString(),
     accountId: '',
-    error: '',
-    ...privateFields,
-    ...overrides
+    error: ''
   }
-}
-
-function normalizePublicBaseUrl(publicBaseUrl) {
-  const explicitBaseUrl = trimString(publicBaseUrl)
-  if (explicitBaseUrl) {
-    return explicitBaseUrl.replace(/\/+$/, '')
-  }
-
-  const configuredBaseUrl = trimString(process.env.PUBLIC_BASE_URL)
-  if (configuredBaseUrl) {
-    return configuredBaseUrl.replace(/\/+$/, '')
-  }
-
-  return DEFAULT_PUBLIC_BASE_URL
-}
-
-function buildRedirectUri(publicBaseUrl, sessionId = '') {
-  const redirectUri = `${normalizePublicBaseUrl(publicBaseUrl)}${KIRO_OAUTH_CALLBACK_PATH}`
-  if (!trimString(sessionId)) {
-    return redirectUri
-  }
-
-  const redirectUrl = new URL(redirectUri)
-  redirectUrl.searchParams.set('sessionId', trimString(sessionId))
-  return redirectUrl.toString()
-}
-
-function generateOpaqueValue(bytes = 32) {
-  return crypto.randomBytes(bytes).toString('base64url')
-}
-
-function buildCodeChallenge(codeVerifier) {
-  return crypto.createHash('sha256').update(codeVerifier).digest('base64url')
-}
-
-function normalizeAuthenticationMethod(value) {
-  if (typeof kiroAccountService.normalizeAuthenticationMethod === 'function') {
-    return kiroAccountService.normalizeAuthenticationMethod(value)
-  }
-
-  const normalized = trimString(value)
-  return normalized || 'manual'
-}
-
-function resolveAuthCodeIssuerUrl(method, startUrl) {
-  if (normalizeAuthenticationMethod(method) === 'builder_id') {
-    return trimString(kiroOidcClient.BUILDER_ID_START_URL) || 'https://view.awsapps.com/start'
-  }
-
-  return trimString(startUrl)
-}
-
-function resolveStartUrl(method, startUrl) {
-  const issuerUrl = resolveAuthCodeIssuerUrl(method, startUrl)
-  return issuerUrl || trimString(startUrl)
-}
-
-function resolveRegion(region) {
-  return trimString(region) || DEFAULT_KIRO_REGION
-}
-
-function parseExpiresInSeconds(value) {
-  const parsedValue = Number(value)
-  return Number.isFinite(parsedValue) && parsedValue > 0 ? parsedValue : null
-}
-
-function computeTokenExpiresAt(tokenResponse, now) {
-  const expiresInSeconds = parseExpiresInSeconds(tokenResponse?.expiresIn ?? tokenResponse?.expires_in)
-  if (expiresInSeconds === null) {
-    return ''
-  }
-
-  return new Date(now + expiresInSeconds * 1000).toISOString()
-}
-
-function extractAuthorizationCode(query = {}) {
-  return trimString(query.code || query.authorizationCode)
-}
-
-async function persistFailedSession(sessionId, storedSession, errorMessage, updateSession) {
-  const failureUpdates = {
-    status: 'failed',
-    error: errorMessage,
-    ...buildTransientSessionClears()
-  }
-
-  const failedSession = resolveUpdatedSession(
-    storedSession,
-    await updateSession(sessionId, failureUpdates).catch(() => null),
-    failureUpdates
-  )
-
-  return toPublicLoginSession(failedSession)
 }
 
 async function findAvailableSessionId(baseSessionId, loadSession) {
@@ -266,79 +268,294 @@ async function findAvailableSessionId(baseSessionId, loadSession) {
   return `${baseSessionId}_${Date.now()}`
 }
 
-async function startLoginSession(
-  { method, mode, name, startUrl, region, publicBaseUrl } = {},
+async function createAuthCodeSession(
+  payload = {},
   {
     now = Date.now(),
     loadSession = (...args) => redis.getKiroLoginSession(...args),
-    persistSession = (...args) => redis.setKiroLoginSession(...args),
-    registerAuthCodeClient = (...args) => kiroOidcClient.registerAuthCodeClient(...args),
-    buildAuthorizationUrl = (...args) => kiroOidcClient.buildAuthorizationUrl(...args)
+    persistSession = (...args) => redis.setKiroLoginSession(...args)
   } = {}
 ) {
-  const baseSessionId = `kiro_sess_${now}`
-  const sessionId = await findAvailableSessionId(baseSessionId, loadSession)
-  const normalizedMode = trimString(mode)
-  const normalizedMethod = normalizeAuthenticationMethod(method)
-  const resolvedRegion = resolveRegion(region)
-  const resolvedStartUrl = resolveStartUrl(normalizedMethod, startUrl)
-
-  if (normalizedMode === 'auth_code') {
-    const redirectUri = buildRedirectUri(publicBaseUrl, sessionId)
-    const issuerUrl = resolveAuthCodeIssuerUrl(normalizedMethod, startUrl)
-    const state = generateOpaqueValue(24)
-    const codeVerifier = generateOpaqueValue(48)
-    const codeChallenge = buildCodeChallenge(codeVerifier)
-    const clientRegistration = (await registerAuthCodeClient({
-      region: resolvedRegion,
-      redirectUri,
-      issuerUrl
-    })) || {}
-    const authUrl = buildAuthorizationUrl({
-      region: resolvedRegion,
-      clientId: trimString(clientRegistration.clientId),
-      redirectUri,
-      state,
-      codeChallenge
-    })
-
-    const session = buildPendingSession({
-      method: normalizedMethod,
-      mode: normalizedMode,
-      name,
-      startUrl: resolvedStartUrl,
-      region: resolvedRegion,
-      authUrl,
-      verificationUrl: '',
-      now,
-      sessionId,
-      state,
-      codeVerifier,
-      codeChallenge,
-      redirectUri,
-      clientId: trimString(clientRegistration.clientId),
-      clientSecret: trimString(clientRegistration.clientSecret),
-      clientSecretExpiresAt: clientRegistration.clientSecretExpiresAt || '',
-      clientIdIssuedAt: clientRegistration.clientIdIssuedAt || '',
-      issuerUrl
-    })
-
-    await persistSession(session.sessionId, session, LOGIN_SESSION_TTL_SECONDS)
-    return toPublicLoginSession(session)
-  }
-
-  const session = buildPendingSession({
-    method: normalizedMethod,
-    mode: normalizedMode,
-    name,
-    startUrl: resolvedStartUrl,
-    region: resolvedRegion,
-    now,
-    sessionId
+  const sessionId = await findAvailableSessionId(`kiro_sess_${now}`, loadSession)
+  const method = normalizeAuthenticationMethod(payload.method)
+  const region = trimString(payload.region) || DEFAULT_OIDC_REGION
+  const startUrl =
+    method === 'builder_id' ? kiroOidcClient.BUILDER_ID_START_URL : trimString(payload.startUrl)
+  const issuerUrl = startUrl || kiroOidcClient.BUILDER_ID_START_URL
+  const redirectUri = buildAuthCodeRedirectUri(payload.publicBaseUrl)
+  const state = buildState(sessionId)
+  const { codeVerifier, codeChallenge } = createPkcePair()
+  const registration = await kiroOidcClient.registerAuthCodeClient({
+    region,
+    redirectUri,
+    issuerUrl
+  })
+  const authUrl = kiroOidcClient.buildAuthorizationUrl({
+    region,
+    clientId: trimString(registration?.clientId),
+    redirectUri,
+    scopes: method === 'idc' ? IDC_AUTH_CODE_SCOPES : BUILDER_ID_AUTH_CODE_SCOPES,
+    state,
+    codeChallenge
   })
 
-  await persistSession(session.sessionId, session, LOGIN_SESSION_TTL_SECONDS)
+  const session = {
+    sessionId,
+    status: 'pending',
+    method,
+    mode: 'auth_code',
+    name: trimString(payload.name),
+    description: trimString(payload.description),
+    accountType: trimString(payload.accountType) || 'shared',
+    groupId: trimString(payload.groupId),
+    groupIds: Array.isArray(payload.groupIds) ? payload.groupIds : [],
+    startUrl: issuerUrl,
+    region,
+    authUrl,
+    verificationUrl: '',
+    createdAt: new Date(now).toISOString(),
+    expiresAt: new Date(now + LOGIN_SESSION_TTL_SECONDS * 1000).toISOString(),
+    accountId: '',
+    error: '',
+    state,
+    codeVerifier,
+    codeChallenge,
+    redirectUri,
+    issuerUrl,
+    clientId: trimString(registration?.clientId),
+    clientSecret: trimString(registration?.clientSecret),
+    clientSecretExpiresAt: registration?.clientSecretExpiresAt || '',
+    clientIdIssuedAt: registration?.clientIdIssuedAt || '',
+    proxy: payload.proxy || null
+  }
+
+  await persistSession(sessionId, session, LOGIN_SESSION_TTL_SECONDS)
   return toPublicLoginSession(session)
+}
+
+async function createDeviceCodeSession(
+  payload = {},
+  {
+    now = Date.now(),
+    loadSession = (...args) => redis.getKiroLoginSession(...args),
+    persistSession = (...args) => redis.setKiroLoginSession(...args)
+  } = {}
+) {
+  const sessionId = await findAvailableSessionId(`kiro_sess_${now}`, loadSession)
+  const method = normalizeAuthenticationMethod(payload.method)
+  const region = trimString(payload.region) || DEFAULT_OIDC_REGION
+  const startUrl =
+    method === 'builder_id' ? kiroOidcClient.BUILDER_ID_START_URL : trimString(payload.startUrl)
+
+  if (!['builder_id', 'idc'].includes(method)) {
+    throw createHttpError(
+      'Kiro device-code login is only supported for Builder ID and IDC authentication'
+    )
+  }
+
+  if (method === 'idc' && !startUrl) {
+    throw createHttpError('startUrl is required for IDC device-code login')
+  }
+
+  const registration = await kiroOidcClient.registerDeviceClient({ region })
+  const authorization = await kiroOidcClient.startDeviceAuthorization({
+    region,
+    clientId: trimString(registration?.clientId),
+    clientSecret: trimString(registration?.clientSecret),
+    startUrl
+  })
+  const intervalSeconds = normalizePollIntervalSeconds(authorization?.interval)
+  const sessionExpirySeconds = Number(authorization?.expiresIn)
+  const authUrl =
+    trimString(authorization?.verificationUriComplete) || trimString(authorization?.verificationUri)
+  const verificationUri = trimString(authorization?.verificationUri)
+
+  const session = {
+    sessionId,
+    status: 'pending',
+    method,
+    mode: 'device_code',
+    name: trimString(payload.name),
+    description: trimString(payload.description),
+    accountType: trimString(payload.accountType) || 'shared',
+    groupId: trimString(payload.groupId),
+    groupIds: Array.isArray(payload.groupIds) ? payload.groupIds : [],
+    startUrl,
+    region,
+    authUrl,
+    verificationUrl: verificationUri,
+    verificationUri,
+    verificationUriComplete: authUrl,
+    userCode: trimString(authorization?.userCode),
+    createdAt: new Date(now).toISOString(),
+    expiresAt: new Date(
+      now +
+        (Number.isFinite(sessionExpirySeconds) && sessionExpirySeconds > 0
+          ? sessionExpirySeconds
+          : LOGIN_SESSION_TTL_SECONDS) *
+          1000
+    ).toISOString(),
+    accountId: '',
+    error: '',
+    deviceCode: trimString(authorization?.deviceCode),
+    clientId: trimString(registration?.clientId),
+    clientSecret: trimString(registration?.clientSecret),
+    clientSecretExpiresAt: registration?.clientSecretExpiresAt || '',
+    clientIdIssuedAt: registration?.clientIdIssuedAt || '',
+    intervalSeconds,
+    lastPollAt: '',
+    lastPollStatus: '',
+    nextPollAt: computeNextPollAt(now, intervalSeconds),
+    proxy: payload.proxy || null
+  }
+
+  await persistSession(sessionId, session, LOGIN_SESSION_TTL_SECONDS)
+  return toPublicLoginSession(session)
+}
+
+async function startLoginSession(
+  payload = {},
+  {
+    now = Date.now(),
+    loadSession = (...args) => redis.getKiroLoginSession(...args),
+    persistSession = (...args) => redis.setKiroLoginSession(...args)
+  } = {}
+) {
+  const mode = trimString(payload.mode).toLowerCase()
+  if (mode === 'auth_code') {
+    return createAuthCodeSession(payload, { now, loadSession, persistSession })
+  }
+
+  if (mode === 'device_code') {
+    return createDeviceCodeSession(payload, { now, loadSession, persistSession })
+  }
+
+  throw createHttpError(`Unsupported Kiro login mode: ${mode || 'unknown'}`)
+}
+
+async function finalizeDeviceCodeSessionSuccess(
+  storedSession,
+  {
+    now = Date.now(),
+    resolvedSessionId,
+    tokenData = {},
+    updateSession = (...args) => redis.updateKiroLoginSession(...args),
+    upsertFromAuthSession = (...args) => kiroAccountService.upsertFromAuthSession(...args),
+    recordAuditEvent = async (...args) => {
+      if (typeof kiroAccountService.recordAuditEvent === 'function') {
+        return kiroAccountService.recordAuditEvent(...args)
+      }
+      return undefined
+    }
+  } = {}
+) {
+  const tokenExpiresAt = computeTokenExpiresAt(tokenData?.expiresIn || tokenData?.expires_in, now)
+  const enrichment = {}
+
+  if (typeof kiroOidcClient.fetchUserEmail === 'function') {
+    try {
+      enrichment.ownerEmail =
+        (await kiroOidcClient.fetchUserEmail({
+          accessToken: tokenData?.accessToken || tokenData?.access_token || '',
+          clientId: trimString(storedSession.clientId),
+          refreshToken: tokenData?.refreshToken || tokenData?.refresh_token || '',
+          region: trimString(storedSession.region) || DEFAULT_OIDC_REGION
+        })) || ''
+    } catch (error) {
+      logger.warn(
+        'Failed to enrich Kiro device-code session with owner email:',
+        error.message || error
+      )
+    }
+  }
+
+  if (
+    normalizeAuthenticationMethod(storedSession.method) === 'idc' &&
+    typeof kiroOidcClient.fetchProfileArn === 'function'
+  ) {
+    try {
+      enrichment.profileArn =
+        (await kiroOidcClient.fetchProfileArn({
+          accessToken: tokenData?.accessToken || tokenData?.access_token || '',
+          clientId: trimString(storedSession.clientId),
+          refreshToken: tokenData?.refreshToken || tokenData?.refresh_token || '',
+          region: trimString(storedSession.region) || DEFAULT_OIDC_REGION
+        })) || ''
+    } catch (error) {
+      logger.warn(
+        'Failed to enrich Kiro device-code session with profile ARN:',
+        error.message || error
+      )
+    }
+  }
+
+  const account = await upsertFromAuthSession({
+    accountId: trimString(storedSession.accountId),
+    name: trimString(storedSession.name),
+    description: trimString(storedSession.description),
+    accountType: trimString(storedSession.accountType) || 'shared',
+    groupId: trimString(storedSession.groupId),
+    groupIds: Array.isArray(storedSession.groupIds) ? storedSession.groupIds : [],
+    authenticationMethod: normalizeAuthenticationMethod(storedSession.method),
+    method: normalizeAuthenticationMethod(storedSession.method),
+    status: 'active',
+    schedulable: 'true',
+    accessToken: trimString(tokenData?.accessToken || tokenData?.access_token),
+    refreshToken: trimString(tokenData?.refreshToken || tokenData?.refresh_token),
+    tokenExpiresAt,
+    clientId: trimString(storedSession.clientId),
+    clientSecret: trimString(storedSession.clientSecret),
+    region: trimString(storedSession.region),
+    startUrl: trimString(storedSession.startUrl),
+    ...enrichment
+  })
+
+  const accountId = trimString(account?.id || account?.accountId || storedSession.accountId)
+  if (!accountId) {
+    throw createHttpError('device-code completion did not produce an accountId', 500)
+  }
+
+  const completedAt = new Date(now).toISOString()
+  const completedSession = resolveUpdatedSession(
+    storedSession,
+    await updateSession(resolvedSessionId, {
+      status: 'completed',
+      accountId,
+      completedAt,
+      tokenExpiresAt,
+      error: '',
+      lastPollStatus: 'success',
+      lastPollAt: completedAt,
+      nextPollAt: '',
+      clientSecret: ''
+    }).catch(() => null),
+    {
+      status: 'completed',
+      accountId,
+      completedAt,
+      tokenExpiresAt,
+      error: '',
+      lastPollStatus: 'success',
+      lastPollAt: completedAt,
+      nextPollAt: '',
+      clientSecret: ''
+    }
+  )
+
+  await recordAuditEvent(accountId, 'login_session_created', {
+    sessionId: resolvedSessionId,
+    method: storedSession.method,
+    mode: storedSession.mode,
+    sessionCreatedAt: storedSession.createdAt || ''
+  })
+  await recordAuditEvent(accountId, 'login_session_completed', {
+    sessionId: resolvedSessionId,
+    method: storedSession.method,
+    mode: storedSession.mode,
+    resultStatus: 'active'
+  })
+
+  return toPublicLoginSession(completedSession)
 }
 
 async function getLoginSessionStatus(
@@ -346,17 +563,25 @@ async function getLoginSessionStatus(
   {
     now = Date.now(),
     loadSession = (...args) => redis.getKiroLoginSession(...args),
-    updateSession = (...args) => redis.updateKiroLoginSession(...args)
+    updateSession = (...args) => redis.updateKiroLoginSession(...args),
+    upsertFromAuthSession = (...args) => kiroAccountService.upsertFromAuthSession(...args),
+    recordAuditEvent = async (...args) => {
+      if (typeof kiroAccountService.recordAuditEvent === 'function') {
+        return kiroAccountService.recordAuditEvent(...args)
+      }
+      return undefined
+    }
   } = {}
 ) {
-  const storedSession = await loadSession(sessionId)
+  const resolvedSessionId = trimString(sessionId)
+  const storedSession = await loadSession(resolvedSessionId)
   if (isStoredSessionMissing(storedSession)) {
-    return { sessionId, status: 'expired' }
+    return { sessionId: resolvedSessionId, status: 'expired' }
   }
 
   if (isSessionExpired(storedSession, now)) {
     try {
-      await updateSession(sessionId, { status: 'expired' })
+      await updateSession(resolvedSessionId, { status: 'expired' })
     } catch (error) {
       logger.warn('Failed to persist Kiro login-session expiry state:', error.message || error)
     }
@@ -364,7 +589,111 @@ async function getLoginSessionStatus(
     return toPublicLoginSession(storedSession, { status: 'expired' })
   }
 
-  return toPublicLoginSession(storedSession)
+  const currentStatus = normalizeStoredStatus(storedSession.status)
+  if (
+    currentStatus !== 'pending' ||
+    trimString(storedSession.mode).toLowerCase() !== 'device_code'
+  ) {
+    return toPublicLoginSession(storedSession)
+  }
+
+  const nextPollAt = parseTimestamp(storedSession.nextPollAt)
+  if (nextPollAt !== null && nextPollAt > now) {
+    return toPublicLoginSession(storedSession)
+  }
+
+  try {
+    const pollResult = await kiroOidcClient.exchangeDeviceCode({
+      region: trimString(storedSession.region) || DEFAULT_OIDC_REGION,
+      clientId: trimString(storedSession.clientId),
+      clientSecret: trimString(storedSession.clientSecret),
+      deviceCode: trimString(storedSession.deviceCode)
+    })
+
+    if (pollResult?.status === 'authorization_pending') {
+      const lastPollAt = new Date(now).toISOString()
+      const pendingSession = resolveUpdatedSession(
+        storedSession,
+        await updateSession(resolvedSessionId, {
+          status: 'pending',
+          error: '',
+          lastPollStatus: 'authorization_pending',
+          lastPollAt,
+          nextPollAt: computeNextPollAt(now, storedSession.intervalSeconds)
+        }).catch(() => null),
+        {
+          status: 'pending',
+          error: '',
+          lastPollStatus: 'authorization_pending',
+          lastPollAt,
+          nextPollAt: computeNextPollAt(now, storedSession.intervalSeconds)
+        }
+      )
+      return toPublicLoginSession(pendingSession)
+    }
+
+    if (pollResult?.status === 'slow_down') {
+      const nextIntervalSeconds =
+        normalizePollIntervalSeconds(storedSession.intervalSeconds) +
+        (Number(kiroOidcClient.DEFAULT_DEVICE_POLL_SECONDS) || 5)
+      const lastPollAt = new Date(now).toISOString()
+      const pendingSession = resolveUpdatedSession(
+        storedSession,
+        await updateSession(resolvedSessionId, {
+          status: 'pending',
+          error: '',
+          intervalSeconds: nextIntervalSeconds,
+          lastPollStatus: 'slow_down',
+          lastPollAt,
+          nextPollAt: computeNextPollAt(now, nextIntervalSeconds)
+        }).catch(() => null),
+        {
+          status: 'pending',
+          error: '',
+          intervalSeconds: nextIntervalSeconds,
+          lastPollStatus: 'slow_down',
+          lastPollAt,
+          nextPollAt: computeNextPollAt(now, nextIntervalSeconds)
+        }
+      )
+      return toPublicLoginSession(pendingSession)
+    }
+
+    if (pollResult?.status === 'success') {
+      return finalizeDeviceCodeSessionSuccess(storedSession, {
+        now,
+        resolvedSessionId,
+        tokenData: pollResult?.data || {},
+        updateSession,
+        upsertFromAuthSession,
+        recordAuditEvent
+      })
+    }
+
+    return toPublicLoginSession(storedSession)
+  } catch (error) {
+    const message = error?.message || 'Kiro device-code polling failed'
+    const failedSession = resolveUpdatedSession(
+      storedSession,
+      await updateSession(resolvedSessionId, {
+        status: 'failed',
+        error: message,
+        lastPollStatus: 'failed',
+        lastPollAt: new Date(now).toISOString(),
+        nextPollAt: '',
+        clientSecret: ''
+      }).catch(() => null),
+      {
+        status: 'failed',
+        error: message,
+        lastPollStatus: 'failed',
+        lastPollAt: new Date(now).toISOString(),
+        nextPollAt: '',
+        clientSecret: ''
+      }
+    )
+    return toPublicLoginSession(failedSession)
+  }
 }
 
 async function importCredentials(
@@ -381,29 +710,47 @@ async function importCredentials(
   return createImportedAccount(payload, { now })
 }
 
+function buildFailedSessionUpdates(errorMessage) {
+  return {
+    status: 'failed',
+    error: errorMessage,
+    state: '',
+    codeVerifier: '',
+    codeChallenge: '',
+    clientSecret: ''
+  }
+}
+
 async function completeLoginSession(
   { sessionId, query = {} } = {},
   {
     now = Date.now(),
     loadSession = (...args) => redis.getKiroLoginSession(...args),
     updateSession = (...args) => redis.updateKiroLoginSession(...args),
-    exchangeAuthCode = (...args) => kiroOidcClient.exchangeAuthCode(...args),
     upsertFromAuthSession = (...args) => kiroAccountService.upsertFromAuthSession(...args),
-    recordAuditEvent = (...args) => kiroAccountService.recordAuditEvent(...args)
+    recordAuditEvent = async (...args) => {
+      if (typeof kiroAccountService.recordAuditEvent === 'function') {
+        return kiroAccountService.recordAuditEvent(...args)
+      }
+      return undefined
+    }
   } = {}
 ) {
-  if (!trimString(sessionId)) {
-    throw createHttpError('sessionId is required')
+  const callbackState = trimString(query.state)
+  const resolvedSessionId = trimString(sessionId) || extractSessionIdFromState(callbackState)
+
+  if (!resolvedSessionId) {
+    throw createHttpError('sessionId or state is required')
   }
 
-  const storedSession = await loadSession(sessionId)
+  const storedSession = await loadSession(resolvedSessionId)
   if (isStoredSessionMissing(storedSession)) {
-    return { sessionId, status: 'expired' }
+    return { sessionId: resolvedSessionId, status: 'expired' }
   }
 
   if (isSessionExpired(storedSession, now)) {
     try {
-      await updateSession(sessionId, { status: 'expired' })
+      await updateSession(resolvedSessionId, { status: 'expired' })
     } catch (error) {
       logger.warn('Failed to persist expired Kiro login session:', error.message || error)
     }
@@ -418,98 +765,156 @@ async function completeLoginSession(
 
   const callbackError = trimString(query.error_description) || trimString(query.error)
   if (callbackError) {
-    return persistFailedSession(sessionId, storedSession, callbackError, updateSession)
+    const failedSession = resolveUpdatedSession(
+      storedSession,
+      await updateSession(resolvedSessionId, buildFailedSessionUpdates(callbackError)).catch(
+        () => null
+      ),
+      buildFailedSessionUpdates(callbackError)
+    )
+    return toPublicLoginSession(failedSession)
   }
 
-  const normalizedMode = trimString(storedSession.mode)
-  if (normalizedMode !== 'auth_code') {
-    return persistFailedSession(sessionId, storedSession, 'unsupported login session mode', updateSession)
+  if (
+    trimString(storedSession.mode).toLowerCase() === 'auth_code' &&
+    trimString(storedSession.state) !== callbackState
+  ) {
+    const failedSession = resolveUpdatedSession(
+      storedSession,
+      await updateSession(resolvedSessionId, buildFailedSessionUpdates('state mismatch')).catch(
+        () => null
+      ),
+      buildFailedSessionUpdates('state mismatch')
+    )
+    return toPublicLoginSession(failedSession)
   }
 
-  const expectedState = trimString(storedSession.state)
-  const providedState = trimString(query.state)
-  if (!expectedState || !providedState || expectedState !== providedState) {
-    return persistFailedSession(sessionId, storedSession, 'state mismatch', updateSession)
-  }
-
-  const authorizationCode = extractAuthorizationCode(query)
-  if (!authorizationCode) {
-    return persistFailedSession(sessionId, storedSession, 'authorization code is required', updateSession)
+  const code = trimString(query.code || query.authorizationCode)
+  if (!code) {
+    throw createHttpError('authorization code is required')
   }
 
   try {
-    const tokenResponse =
-      (await exchangeAuthCode({
-        region: resolveRegion(storedSession.region),
-        clientId: trimString(storedSession.clientId),
-        clientSecret: trimString(storedSession.clientSecret),
-        code: authorizationCode,
-        codeVerifier: trimString(storedSession.codeVerifier),
-        redirectUri: trimString(storedSession.redirectUri)
-      })) || {}
+    const tokenData = await kiroOidcClient.exchangeAuthCode({
+      region: trimString(storedSession.region) || DEFAULT_OIDC_REGION,
+      clientId: trimString(storedSession.clientId),
+      clientSecret: trimString(storedSession.clientSecret),
+      code,
+      codeVerifier: trimString(storedSession.codeVerifier),
+      redirectUri: trimString(storedSession.redirectUri)
+    })
+    const tokenExpiresAt = computeTokenExpiresAt(tokenData?.expiresIn || tokenData?.expires_in, now)
+    const enrichment = {}
+
+    if (typeof kiroOidcClient.fetchUserEmail === 'function') {
+      try {
+        enrichment.ownerEmail =
+          (await kiroOidcClient.fetchUserEmail({
+            accessToken: tokenData?.accessToken || tokenData?.access_token || '',
+            clientId: trimString(storedSession.clientId),
+            refreshToken: tokenData?.refreshToken || tokenData?.refresh_token || '',
+            region: trimString(storedSession.region) || DEFAULT_OIDC_REGION
+          })) || ''
+      } catch (error) {
+        logger.warn(
+          'Failed to enrich Kiro auth-code session with owner email:',
+          error.message || error
+        )
+      }
+    }
+
+    if (
+      normalizeAuthenticationMethod(storedSession.method) === 'idc' &&
+      typeof kiroOidcClient.fetchProfileArn === 'function'
+    ) {
+      try {
+        enrichment.profileArn =
+          (await kiroOidcClient.fetchProfileArn({
+            accessToken: tokenData?.accessToken || tokenData?.access_token || '',
+            clientId: trimString(storedSession.clientId),
+            refreshToken: tokenData?.refreshToken || tokenData?.refresh_token || '',
+            region: trimString(storedSession.region) || DEFAULT_OIDC_REGION
+          })) || ''
+      } catch (error) {
+        logger.warn(
+          'Failed to enrich Kiro auth-code session with profile ARN:',
+          error.message || error
+        )
+      }
+    }
 
     const account = await upsertFromAuthSession({
       accountId: trimString(storedSession.accountId),
-      authenticationMethod: normalizeAuthenticationMethod(storedSession.method),
-      method: normalizeAuthenticationMethod(storedSession.method),
       name: trimString(storedSession.name),
       accountType: trimString(storedSession.accountType) || 'shared',
-      status: 'created',
-      schedulable: 'false',
-      accessToken: trimString(tokenResponse.accessToken || tokenResponse.access_token),
-      refreshToken: trimString(tokenResponse.refreshToken || tokenResponse.refresh_token),
-      tokenExpiresAt: computeTokenExpiresAt(tokenResponse, now),
+      authenticationMethod: normalizeAuthenticationMethod(storedSession.method),
+      method: normalizeAuthenticationMethod(storedSession.method),
+      status: 'active',
+      schedulable: 'true',
+      accessToken: trimString(tokenData?.accessToken || tokenData?.access_token),
+      refreshToken: trimString(tokenData?.refreshToken || tokenData?.refresh_token),
+      tokenExpiresAt,
       clientId: trimString(storedSession.clientId),
       clientSecret: trimString(storedSession.clientSecret),
-      region: resolveRegion(storedSession.region),
-      startUrl: resolveStartUrl(storedSession.method, storedSession.startUrl || storedSession.issuerUrl)
+      region: trimString(storedSession.region),
+      startUrl: trimString(storedSession.startUrl),
+      ...enrichment
     })
 
-    const accountId = trimString(account?.id || account?.accountId)
+    const accountId = trimString(account?.id || account?.accountId || storedSession.accountId)
     if (!accountId) {
       throw createHttpError('callback completion did not produce an accountId', 500)
     }
 
-    const completionUpdates = {
-      status: 'completed',
-      accountId,
-      error: '',
-      ...buildTransientSessionClears()
-    }
     const completedSession = resolveUpdatedSession(
       storedSession,
-      await updateSession(sessionId, completionUpdates),
-      completionUpdates
+      await updateSession(resolvedSessionId, {
+        status: 'completed',
+        accountId,
+        completedAt: new Date(now).toISOString(),
+        tokenExpiresAt,
+        error: '',
+        state: '',
+        codeVerifier: '',
+        codeChallenge: '',
+        clientSecret: ''
+      }).catch(() => null),
+      {
+        status: 'completed',
+        accountId,
+        completedAt: new Date(now).toISOString(),
+        tokenExpiresAt,
+        error: '',
+        state: '',
+        codeVerifier: '',
+        codeChallenge: '',
+        clientSecret: ''
+      }
     )
 
     await recordAuditEvent(accountId, 'login_session_created', {
-      sessionId,
+      sessionId: resolvedSessionId,
       method: storedSession.method,
       mode: storedSession.mode,
       sessionCreatedAt: storedSession.createdAt || ''
     })
     await recordAuditEvent(accountId, 'login_session_completed', {
-      sessionId,
+      sessionId: resolvedSessionId,
       method: storedSession.method,
       mode: storedSession.mode,
-      resultStatus: 'created'
+      resultStatus: 'active'
     })
 
     return toPublicLoginSession(completedSession)
   } catch (error) {
     const message = error?.message || 'Kiro login callback failed'
-    const failedSession = await persistFailedSession(sessionId, storedSession, message, updateSession)
+    const failedSession = resolveUpdatedSession(
+      storedSession,
+      await updateSession(resolvedSessionId, buildFailedSessionUpdates(message)).catch(() => null),
+      buildFailedSessionUpdates(message)
+    )
 
-    if (trimString(storedSession.accountId)) {
-      await recordAuditEvent(trimString(storedSession.accountId), 'login_session_failed', {
-        sessionId,
-        method: storedSession.method,
-        mode: storedSession.mode,
-        error: message
-      })
-    }
-
-    return failedSession
+    return toPublicLoginSession(failedSession)
   }
 }
 
@@ -523,7 +928,9 @@ module.exports = {
     buildPendingSession,
     toPublicLoginSession,
     isSessionExpired,
-    buildRedirectUri,
-    computeTokenExpiresAt
+    normalizeAuthenticationMethod,
+    computeTokenExpiresAt,
+    buildAuthCodeRedirectUri,
+    resolvePublicBaseUrl: resolveLoopbackCallbackBaseUrl
   }
 }

@@ -330,6 +330,14 @@ const markTempUnavailable = async (
     }
     const markedAtIso = new Date().toISOString()
     const expiresAtIso = new Date(Date.now() + ttlSeconds * 1000).toISOString()
+    const overlayMessage =
+      typeof context?.message === 'string' && context.message.trim()
+        ? context.message.trim().slice(0, 500)
+        : null
+    const overlayReason =
+      typeof context?.reason === 'string' && context.reason.trim()
+        ? context.reason.trim().slice(0, 120)
+        : null
 
     const redis = getRedis()
     const client = redis.getClientSafe()
@@ -342,7 +350,9 @@ const markTempUnavailable = async (
         markedAt: markedAtIso,
         ttlSeconds,
         cooldownSeconds: ttlSeconds,
-        expiresAt: expiresAtIso
+        expiresAt: expiresAtIso,
+        ...(overlayMessage ? { message: overlayMessage } : {}),
+        ...(overlayReason ? { reason: overlayReason } : {})
       })
     )
 
@@ -401,8 +411,10 @@ const clearTempUnavailable = async (accountId, accountType) => {
     const client = redis.getClientSafe()
     const key = `${TEMP_UNAVAILABLE_PREFIX}:${accountType}:${accountId}`
     await client.del(key)
+    return true
   } catch (error) {
     logger.error(`❌ [UpstreamError] Failed to clear temp unavailable for ${accountId}:`, error)
+    return false
   }
 }
 
@@ -439,14 +451,18 @@ const getAllTempUnavailable = async () => {
       }
 
       if (ttl === -1) {
-        // 自愈：清理无 TTL 的异常键，避免账户被永久阻塞
+        // Mirror isTempUnavailable(): ttl-less overlays are invalid and should not block scheduling.
+        logger.warn(
+          `⚠️ [UpstreamError] Found temp_unavailable key without TTL for account ${accountId} (${accountType}), auto-clearing`
+        )
         cleanupPipeline.del(key)
         continue
       }
 
+      const missingTtl = false
+      const compositeKey = `${accountType}:${accountId}`
       try {
         const data = JSON.parse(value)
-        const compositeKey = `${accountType}:${accountId}`
         const cooldownSecondsRaw = Number(data.cooldownSeconds)
         const ttlSecondsRaw = Number(data.ttlSeconds)
         const configuredCooldownSeconds = Number.isFinite(cooldownSecondsRaw)
@@ -461,13 +477,29 @@ const getAllTempUnavailable = async () => {
           statusCode: data.statusCode,
           errorType: data.errorType,
           markedAt: data.markedAt,
-          ttl: ttl > 0 ? ttl : 0,
-          remainingSeconds: ttl > 0 ? ttl : 0,
+          ttl: missingTtl ? null : ttl > 0 ? ttl : 0,
+          remainingSeconds: missingTtl ? null : ttl > 0 ? ttl : 0,
           cooldownSeconds: configuredCooldownSeconds,
-          expiresAt: data.expiresAt || null
+          expiresAt: data.expiresAt || null,
+          message: data.message || null,
+          reason: data.reason || null
         }
       } catch {
-        // ignore parse errors
+        if (missingTtl || ttl > 0) {
+          statuses[compositeKey] = {
+            accountId,
+            accountType,
+            statusCode: null,
+            errorType: null,
+            markedAt: null,
+            ttl: missingTtl ? null : ttl,
+            remainingSeconds: missingTtl ? null : ttl,
+            cooldownSeconds: null,
+            expiresAt: null,
+            message: null,
+            reason: null
+          }
+        }
       }
     }
 

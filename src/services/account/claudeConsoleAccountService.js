@@ -6,6 +6,7 @@ const logger = require('../../utils/logger')
 const config = require('../../../config/config')
 const LRUCache = require('../../utils/lruCache')
 const upstreamErrorHelper = require('../../utils/upstreamErrorHelper')
+const { setDetachedInterval } = require('../../utils/timerHelper')
 
 class ClaudeConsoleAccountService {
   constructor() {
@@ -25,7 +26,7 @@ class ClaudeConsoleAccountService {
     this._decryptCache = new LRUCache(500)
 
     // 🧹 定期清理缓存（每10分钟）
-    setInterval(
+    setDetachedInterval(
       () => {
         this._decryptCache.cleanup()
         logger.info(

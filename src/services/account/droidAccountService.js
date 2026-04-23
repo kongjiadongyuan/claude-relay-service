@@ -7,6 +7,7 @@ const { maskToken } = require('../../utils/tokenMask')
 const ProxyHelper = require('../../utils/proxyHelper')
 const { createEncryptor, isTruthy } = require('../../utils/commonHelper')
 const upstreamErrorHelper = require('../../utils/upstreamErrorHelper')
+const { setDetachedInterval } = require('../../utils/timerHelper')
 
 /**
  * Droid 账户管理服务
@@ -30,7 +31,7 @@ class DroidAccountService {
     this._encryptor = createEncryptor('droid-account-salt')
 
     // 🧹 定期清理缓存（每10分钟）
-    setInterval(
+    setDetachedInterval(
       () => {
         this._encryptor.clearCache()
         logger.info('🧹 Droid decrypt cache cleanup completed', this._encryptor.getStats())

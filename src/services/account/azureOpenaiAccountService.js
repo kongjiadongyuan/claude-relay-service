@@ -4,6 +4,7 @@ const crypto = require('crypto')
 const config = require('../../../config/config')
 const logger = require('../../utils/logger')
 const upstreamErrorHelper = require('../../utils/upstreamErrorHelper')
+const { setDetachedInterval } = require('../../utils/timerHelper')
 
 // 加密相关常量
 const ALGORITHM = 'aes-256-cbc'
@@ -49,7 +50,7 @@ class EncryptionKeyManager {
 const encryptionKeyManager = new EncryptionKeyManager()
 
 // 定期清理过期密钥
-setInterval(
+setDetachedInterval(
   () => {
     encryptionKeyManager.cleanup()
   },

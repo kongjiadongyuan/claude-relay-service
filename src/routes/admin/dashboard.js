@@ -7,6 +7,7 @@ const ccrAccountService = require('../../services/account/ccrAccountService')
 const geminiAccountService = require('../../services/account/geminiAccountService')
 const droidAccountService = require('../../services/account/droidAccountService')
 const openaiResponsesAccountService = require('../../services/account/openaiResponsesAccountService')
+const kiroAccountService = require('../../services/account/kiroAccountService')
 const redis = require('../../models/redis')
 const { authenticateAdmin } = require('../../middleware/auth')
 const logger = require('../../utils/logger')
@@ -37,6 +38,7 @@ router.get('/dashboard', authenticateAdmin, async (req, res) => {
       ccrAccounts,
       openaiResponsesAccounts,
       droidAccounts,
+      kiroAccounts,
       todayStats,
       systemAverages,
       realtimeMetrics
@@ -49,6 +51,7 @@ router.get('/dashboard', authenticateAdmin, async (req, res) => {
       ccrAccountService.getAllAccounts(),
       openaiResponsesAccountService.getAllAccounts(true),
       droidAccountService.getAllAccounts(),
+      kiroAccountService.getAllAccounts(),
       redis.getTodayStats(),
       redis.getSystemAverages(),
       redis.getRealtimeSystemMetrics()
@@ -185,6 +188,7 @@ router.get('/dashboard', authenticateAdmin, async (req, res) => {
     const openaiStats = countAccountStats(openaiAccounts, { isStringType: true })
     const ccrStats = countAccountStats(ccrAccounts)
     const openaiResponsesStats = countAccountStats(openaiResponsesAccounts, { isStringType: true })
+    const kiroStats = countAccountStats(kiroAccounts)
 
     const dashboard = {
       overview: {
@@ -198,7 +202,9 @@ router.get('/dashboard', authenticateAdmin, async (req, res) => {
           bedrockAccounts.length +
           openaiAccounts.length +
           openaiResponsesAccounts.length +
-          ccrAccounts.length,
+          ccrAccounts.length +
+          droidAccounts.length +
+          kiroAccounts.length,
         normalAccounts:
           claudeStats.normal +
           claudeConsoleStats.normal +
@@ -206,7 +212,9 @@ router.get('/dashboard', authenticateAdmin, async (req, res) => {
           bedrockStats.normal +
           openaiStats.normal +
           openaiResponsesStats.normal +
-          ccrStats.normal,
+          ccrStats.normal +
+          normalDroidAccounts +
+          kiroStats.normal,
         abnormalAccounts:
           claudeStats.abnormal +
           claudeConsoleStats.abnormal +
@@ -215,7 +223,8 @@ router.get('/dashboard', authenticateAdmin, async (req, res) => {
           openaiStats.abnormal +
           openaiResponsesStats.abnormal +
           ccrStats.abnormal +
-          abnormalDroidAccounts,
+          abnormalDroidAccounts +
+          kiroStats.abnormal,
         pausedAccounts:
           claudeStats.paused +
           claudeConsoleStats.paused +
@@ -224,7 +233,8 @@ router.get('/dashboard', authenticateAdmin, async (req, res) => {
           openaiStats.paused +
           openaiResponsesStats.paused +
           ccrStats.paused +
-          pausedDroidAccounts,
+          pausedDroidAccounts +
+          kiroStats.paused,
         rateLimitedAccounts:
           claudeStats.rateLimited +
           claudeConsoleStats.rateLimited +
@@ -233,7 +243,8 @@ router.get('/dashboard', authenticateAdmin, async (req, res) => {
           openaiStats.rateLimited +
           openaiResponsesStats.rateLimited +
           ccrStats.rateLimited +
-          rateLimitedDroidAccounts,
+          rateLimitedDroidAccounts +
+          kiroStats.rateLimited,
         // 各平台详细统计
         accountsByPlatform: {
           claude: {
@@ -291,6 +302,13 @@ router.get('/dashboard', authenticateAdmin, async (req, res) => {
             abnormal: abnormalDroidAccounts,
             paused: pausedDroidAccounts,
             rateLimited: rateLimitedDroidAccounts
+          },
+          kiro: {
+            total: kiroAccounts.length,
+            normal: kiroStats.normal,
+            abnormal: kiroStats.abnormal,
+            paused: kiroStats.paused,
+            rateLimited: kiroStats.rateLimited
           }
         },
         // 保留旧字段以兼容
@@ -302,7 +320,8 @@ router.get('/dashboard', authenticateAdmin, async (req, res) => {
           openaiStats.normal +
           openaiResponsesStats.normal +
           ccrStats.normal +
-          normalDroidAccounts,
+          normalDroidAccounts +
+          kiroStats.normal,
         totalClaudeAccounts: claudeAccounts.length + claudeConsoleAccounts.length,
         activeClaudeAccounts: claudeStats.normal + claudeConsoleStats.normal,
         rateLimitedClaudeAccounts: claudeStats.rateLimited + claudeConsoleStats.rateLimited,
@@ -341,6 +360,7 @@ router.get('/dashboard', authenticateAdmin, async (req, res) => {
         claudeAccountsHealthy: claudeStats.normal + claudeConsoleStats.normal > 0,
         geminiAccountsHealthy: geminiStats.normal > 0,
         droidAccountsHealthy: normalDroidAccounts > 0,
+        kiroAccountsHealthy: kiroStats.normal > 0,
         uptime: process.uptime()
       },
       systemTimezone: config.system.timezoneOffset || 8

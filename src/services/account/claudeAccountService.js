@@ -18,6 +18,7 @@ const tokenRefreshService = require('../tokenRefreshService')
 const LRUCache = require('../../utils/lruCache')
 const { formatDateWithTimezone, getISOStringWithTimezone } = require('../../utils/dateHelper')
 const { isOpus45OrNewer } = require('../../utils/modelHelper')
+const { setDetachedInterval } = require('../../utils/timerHelper')
 const {
   parseBooleanLike,
   normalizeOptionalNonNegativeInteger,
@@ -67,7 +68,7 @@ class ClaudeAccountService {
     this._decryptCache = new LRUCache(500)
 
     // 🧹 定期清理缓存（每10分钟）
-    setInterval(
+    setDetachedInterval(
       () => {
         this._decryptCache.cleanup()
         logger.info('🧹 Claude decrypt cache cleanup completed', this._decryptCache.getStats())

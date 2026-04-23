@@ -108,13 +108,13 @@
             </div>
             <div class="summary-card">
               <p class="summary-label">缓存命中率</p>
-              <p class="summary-value text-cyan-600 dark:text-cyan-400">
-                {{ formatPercent(summary.cacheHitRate) }}
+              <p
+                class="summary-value text-cyan-600 dark:text-cyan-400"
+                :class="{ 'text-sm leading-tight': summaryCacheHitRateUnavailable }"
+              >
+                {{ summaryCacheHitRateDisplay }}
               </p>
-              <p class="summary-sub">
-                读 {{ formatNumber(summary.cacheReadTokens) }} / 建
-                {{ formatCacheCreate(summary.cacheCreateTokens, summary.cacheCreateNotApplicable) }}
-              </p>
+              <p class="summary-sub">{{ summaryCacheHitRateLabel }}</p>
             </div>
             <div class="summary-card">
               <p class="summary-label">总费用</p>
@@ -489,7 +489,7 @@
                       formatCacheCreate(record.cacheCreateTokens, record.cacheCreateNotApplicable)
                     }}
                   </td>
-                  <td class="table-cell">{{ formatPercent(record.cacheHitRate) }}</td>
+                  <td class="table-cell">{{ formatCacheHitRateDisplay(record) }}</td>
                   <td class="table-cell text-amber-600 dark:text-amber-400">
                     {{ formatCost(record.cost) }}
                   </td>
@@ -544,7 +544,7 @@
                     formatCacheCreate(record.cacheCreateTokens, record.cacheCreateNotApplicable)
                   }}
                 </div>
-                <div>命中率：{{ formatPercent(record.cacheHitRate) }}</div>
+                <div>命中率：{{ formatCacheHitRateDisplay(record) }}</div>
                 <div>耗时：{{ formatDuration(record.durationMs) }}</div>
                 <div class="text-amber-600 dark:text-amber-400">
                   费用：{{ formatCost(record.cost) }}
@@ -597,6 +597,7 @@ import { showToast, formatDate, formatNumber } from '@/utils/tools'
 import RequestDetailModal from '@/components/admin/RequestDetailModal.vue'
 
 const router = useRouter()
+const UPSTREAM_UNAVAILABLE_TEXT = 'Not exposed by upstream'
 
 let fetchVersion = 0
 const loading = ref(false)
@@ -652,6 +653,76 @@ const summary = reactive({
   cacheHitRate: 0,
   cacheCreateNotApplicable: false
 })
+
+const isKiroRecord = (record) => record?.accountType === 'kiro'
+
+const normalizeEndpoint = (endpoint) => {
+  if (typeof endpoint === 'string') return endpoint
+  if (typeof endpoint?.value === 'string') return endpoint.value
+  if (typeof endpoint?.endpoint === 'string') return endpoint.endpoint
+  return ''
+}
+
+const isKiroEndpoint = (endpoint) => normalizeEndpoint(endpoint).startsWith('/kiro/api/')
+
+const getAccountRawTypes = (account) => {
+  const rawTypes = Array.isArray(account?.rawTypes) ? account.rawTypes.filter(Boolean) : []
+  if (rawTypes.length > 0) {
+    return rawTypes
+  }
+
+  if (typeof account?.accountType === 'string' && account.accountType) {
+    return [account.accountType]
+  }
+
+  if (typeof account?.type === 'string' && account.type) {
+    return [account.type]
+  }
+
+  return []
+}
+
+const isKiroAccountContext = (account) => {
+  const rawTypes = getAccountRawTypes(account)
+  return rawTypes.length > 0 && rawTypes.every((type) => type === 'kiro')
+}
+
+const selectedAccount = computed(() => {
+  if (!filters.accountId) return null
+  return availableAccounts.value.find((account) => account.id === filters.accountId) || null
+})
+
+const summaryCacheHitRateUnavailable = computed(() => {
+  if (summary.totalRequests <= 0) return false
+  if (isKiroEndpoint(filters.endpoint)) return true
+  if (selectedAccount.value && isKiroAccountContext(selectedAccount.value)) return true
+  if (records.value.length > 0 && records.value.every(isKiroRecord)) return true
+  if (
+    availableAccounts.value.length > 0 &&
+    availableAccounts.value.every((account) => isKiroAccountContext(account))
+  ) {
+    return true
+  }
+  if (
+    availableEndpoints.value.length > 0 &&
+    availableEndpoints.value.every((endpoint) => isKiroEndpoint(endpoint))
+  ) {
+    return true
+  }
+  return false
+})
+
+const summaryCacheHitRateDisplay = computed(() =>
+  summaryCacheHitRateUnavailable.value
+    ? UPSTREAM_UNAVAILABLE_TEXT
+    : formatPercent(summary.cacheHitRate)
+)
+
+const summaryCacheHitRateLabel = computed(() =>
+  summaryCacheHitRateUnavailable.value
+    ? 'Kiro runtime does not expose hit-rate'
+    : `读 ${formatNumber(summary.cacheReadTokens)} / 建 ${formatCacheCreate(summary.cacheCreateTokens, summary.cacheCreateNotApplicable)}`
+)
 
 const pageDescription = computed(() =>
   bodyPreviewEnabled.value
@@ -952,7 +1023,7 @@ const exportCsv = async () => {
         record.outputTokens || 0,
         record.cacheReadTokens || 0,
         formatCacheCreate(record.cacheCreateTokens, record.cacheCreateNotApplicable),
-        formatPercent(record.cacheHitRate),
+        formatCacheHitRateDisplay(record),
         formatCost(record.cost),
         record.durationMs || 0
       ]
@@ -1001,6 +1072,8 @@ const formatRetentionHours = (value) => {
 }
 const formatDuration = (value) => `${Number(value || 0)}ms`
 const formatPercent = (value) => `${Number(value || 0).toFixed(2)}%`
+const formatCacheHitRateDisplay = (record) =>
+  isKiroRecord(record) ? UPSTREAM_UNAVAILABLE_TEXT : formatPercent(record?.cacheHitRate)
 const formatReasoning = (value) => value || '-'
 
 const debouncedKeywordFetch = debounce(() => {

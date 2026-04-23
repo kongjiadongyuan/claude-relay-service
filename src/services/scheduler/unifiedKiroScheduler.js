@@ -13,10 +13,33 @@ function hasUsableToken(account, now = Date.now()) {
   const expiresAt = parseTime(account?.tokenExpiresAt)
 
   if (expiresAt === null) {
-    return true
+    return false
   }
 
   return expiresAt > now
+}
+
+function compareByLastUsedAt(left, right) {
+  const leftLastUsedAt = parseTime(left?.lastUsedAt)
+  const rightLastUsedAt = parseTime(right?.lastUsedAt)
+
+  if (leftLastUsedAt === null && rightLastUsedAt === null) {
+    return String(left?.id || '').localeCompare(String(right?.id || ''))
+  }
+
+  if (leftLastUsedAt === null) {
+    return -1
+  }
+
+  if (rightLastUsedAt === null) {
+    return 1
+  }
+
+  if (leftLastUsedAt !== rightLastUsedAt) {
+    return leftLastUsedAt - rightLastUsedAt
+  }
+
+  return String(left?.id || '').localeCompare(String(right?.id || ''))
 }
 
 function shouldReloadAfterRefresh(refreshResult) {
@@ -24,7 +47,11 @@ function shouldReloadAfterRefresh(refreshResult) {
     return false
   }
 
-  if (['outside_refresh_window', 'not_found', 'refresh_locked', 'refresh_backoff_active'].includes(refreshResult.reason)) {
+  if (
+    ['outside_refresh_window', 'not_found', 'refresh_locked', 'refresh_backoff_active'].includes(
+      refreshResult.reason
+    )
+  ) {
     return false
   }
 
@@ -44,7 +71,11 @@ async function reconcileRuntimeState({ tempUnavailableMap, now = Date.now() } = 
   let shouldReloadAccounts = false
 
   for (const account of accounts) {
-    if (!account.isActive || !['active', 'created'].includes(account.status)) {
+    if (!account.isActive || !['active', 'created', 'temp_error'].includes(account.status)) {
+      continue
+    }
+
+    if (!kiroAccountService.isWithinRefreshLeadWindow(account, now)) {
       continue
     }
 
@@ -77,7 +108,10 @@ async function listSchedulableAccounts({ tempUnavailableMap, now = Date.now() } 
     .filter((account) => account.schedulable)
     .filter((account) => !account.tempUnavailable)
     .filter((account) => hasUsableToken(account, now))
-    .filter((account) => !['error', 'blocked', 'unauthorized', 'temp_error'].includes(account.status))
+    .filter(
+      (account) => !['error', 'blocked', 'unauthorized', 'temp_error'].includes(account.status)
+    )
+    .sort(compareByLastUsedAt)
 }
 
 module.exports = {

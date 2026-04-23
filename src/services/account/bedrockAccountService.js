@@ -6,6 +6,7 @@ const config = require('../../../config/config')
 const bedrockRelayService = require('../relay/bedrockRelayService')
 const LRUCache = require('../../utils/lruCache')
 const upstreamErrorHelper = require('../../utils/upstreamErrorHelper')
+const { setDetachedInterval } = require('../../utils/timerHelper')
 
 class BedrockAccountService {
   constructor() {
@@ -20,7 +21,7 @@ class BedrockAccountService {
     this._decryptCache = new LRUCache(500)
 
     // 🧹 定期清理缓存（每10分钟）
-    setInterval(
+    setDetachedInterval(
       () => {
         this._decryptCache.cleanup()
         logger.info('🧹 Bedrock decrypt cache cleanup completed', this._decryptCache.getStats())
