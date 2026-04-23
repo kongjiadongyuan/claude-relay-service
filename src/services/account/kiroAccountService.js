@@ -38,7 +38,26 @@ async function getAllAccounts() {
   return accounts.map((account) => toPublicAccount(account))
 }
 
+function normalizeAuthenticationMethod(value) {
+  if (value === 'builder-id' || value === 'builder_id') {
+    return 'builder_id'
+  }
+  if (value === 'idc') {
+    return 'idc'
+  }
+  return 'manual'
+}
+
+async function upsertFromAuthSession(sessionResult) {
+  return {
+    id: sessionResult.accountId || `kiro_${Date.now()}`,
+    authenticationMethod: normalizeAuthenticationMethod(sessionResult.method)
+  }
+}
+
 module.exports = {
   toPublicAccount,
-  getAllAccounts
+  getAllAccounts,
+  normalizeAuthenticationMethod,
+  upsertFromAuthSession
 }
