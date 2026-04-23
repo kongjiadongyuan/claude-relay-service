@@ -212,6 +212,7 @@ deploy/
 # Local development files
 .local/
 local/
+.worktrees/
 
 # Debug files
 debug.log
