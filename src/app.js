@@ -823,6 +823,10 @@ class Application {
       )
     }
 
+    const kiroRefreshService = require('./services/account/kiroRefreshService')
+    kiroRefreshService.start()
+    logger.info('🔄 Kiro refresh service started')
+
     // 🧪 启动账户定时测试调度器
     // 根据配置定期测试账户连通性并保存测试历史
     const accountTestSchedulerEnabled =
@@ -878,6 +882,15 @@ class Application {
             logger.info('📬 User message queue service stopped')
           } catch (error) {
             logger.error('❌ Error stopping user message queue service:', error)
+          }
+
+          // 停止 Kiro 刷新守护进程
+          try {
+            const kiroRefreshService = require('./services/account/kiroRefreshService')
+            await kiroRefreshService.stop()
+            logger.info('🔄 Kiro refresh service stopped')
+          } catch (error) {
+            logger.error('❌ Error stopping Kiro refresh service:', error)
           }
 
           // 停止费用排序索引服务

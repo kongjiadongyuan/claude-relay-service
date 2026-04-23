@@ -1,17 +1,86 @@
-const redis = require('../../models/redis')
 const kiroAccountService = require('../account/kiroAccountService')
 
-async function listSchedulableAccounts({ tempUnavailableMap = {} } = {}) {
-  const rawAccounts = await redis.getAllKiroAccounts()
+function parseTime(value) {
+  if (!value) {
+    return null
+  }
 
-  return rawAccounts
-    .map((account) => kiroAccountService.toPublicAccount(account))
+  const timestamp = Date.parse(value)
+  return Number.isFinite(timestamp) ? timestamp : null
+}
+
+function hasUsableToken(account, now = Date.now()) {
+  const expiresAt = parseTime(account?.tokenExpiresAt)
+
+  if (expiresAt === null) {
+    return true
+  }
+
+  return expiresAt > now
+}
+
+function shouldReloadAfterRefresh(refreshResult) {
+  if (!refreshResult) {
+    return false
+  }
+
+  if (['outside_refresh_window', 'not_found', 'refresh_locked', 'refresh_backoff_active'].includes(refreshResult.reason)) {
+    return false
+  }
+
+  return Boolean(
+    refreshResult.refreshed ||
+      refreshResult.failed ||
+      refreshResult.unauthorized ||
+      refreshResult.status
+  )
+}
+
+async function reconcileRuntimeState({ tempUnavailableMap, now = Date.now() } = {}) {
+  const accounts = await kiroAccountService.reconcileAllAccountStates({
+    tempUnavailableMap,
+    now
+  })
+  let shouldReloadAccounts = false
+
+  for (const account of accounts) {
+    if (!account.isActive || !['active', 'created'].includes(account.status)) {
+      continue
+    }
+
+    try {
+      const refreshResult = await kiroAccountService.refreshAccountIfNeeded(account.id, { now })
+
+      if (shouldReloadAfterRefresh(refreshResult)) {
+        shouldReloadAccounts = true
+      }
+    } catch {
+      shouldReloadAccounts = true
+    }
+  }
+
+  if (!shouldReloadAccounts) {
+    return accounts
+  }
+
+  return kiroAccountService.reconcileAllAccountStates({
+    tempUnavailableMap,
+    now
+  })
+}
+
+async function listSchedulableAccounts({ tempUnavailableMap, now = Date.now() } = {}) {
+  const accounts = await reconcileRuntimeState({ tempUnavailableMap, now })
+
+  return accounts
     .filter((account) => account.isActive)
     .filter((account) => account.schedulable)
+    .filter((account) => !account.tempUnavailable)
+    .filter((account) => hasUsableToken(account, now))
     .filter((account) => !['error', 'blocked', 'unauthorized', 'temp_error'].includes(account.status))
-    .filter((account) => !tempUnavailableMap[`kiro:${account.id}`])
 }
 
 module.exports = {
-  listSchedulableAccounts
+  listSchedulableAccounts,
+  reconcileRuntimeState
 }
