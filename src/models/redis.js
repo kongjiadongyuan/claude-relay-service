@@ -31,6 +31,117 @@ function getHourInTimezone(date = new Date()) {
   return tzDate.getUTCHours()
 }
 
+const ACCOUNT_USAGE_ID_SEPARATOR = '|'
+
+function normalizeAccountUsageType(accountType) {
+  if (accountType === null || accountType === undefined || accountType === '') {
+    return null
+  }
+
+  const normalized = String(accountType).trim().toLowerCase()
+  if (!normalized) {
+    return null
+  }
+
+  if (normalized === 'azure_openai') {
+    return 'azure-openai'
+  }
+
+  return normalized
+}
+
+function buildAccountUsageId(accountId, accountType = null) {
+  if (accountId === null || accountId === undefined || accountId === '') {
+    return null
+  }
+
+  const normalizedId = String(accountId)
+  const normalizedType = normalizeAccountUsageType(accountType)
+  if (!normalizedType) {
+    return normalizedId
+  }
+
+  return `${normalizedType}${ACCOUNT_USAGE_ID_SEPARATOR}${normalizedId}`
+}
+
+function parseAccountUsageId(internalId) {
+  if (internalId === null || internalId === undefined || internalId === '') {
+    return {
+      accountId: null,
+      accountType: null,
+      internalId: internalId || null
+    }
+  }
+
+  const normalized = String(internalId)
+  const separatorIndex = normalized.indexOf(ACCOUNT_USAGE_ID_SEPARATOR)
+  if (separatorIndex === -1) {
+    return {
+      accountId: normalized,
+      accountType: null,
+      internalId: normalized
+    }
+  }
+
+  return {
+    accountId: normalized.slice(separatorIndex + 1),
+    accountType: normalizeAccountUsageType(normalized.slice(0, separatorIndex)),
+    internalId: normalized
+  }
+}
+
+function getAccountUsageIdCandidates(accountId, accountType = null) {
+  const legacyId =
+    accountId === null || accountId === undefined || accountId === '' ? null : String(accountId)
+  const compositeId = buildAccountUsageId(accountId, accountType)
+  return Array.from(new Set([compositeId, legacyId].filter(Boolean)))
+}
+
+function mergeUsageHashes(...hashes) {
+  const merged = {}
+
+  for (const hash of hashes) {
+    if (!hash || typeof hash !== 'object') {
+      continue
+    }
+
+    for (const [key, value] of Object.entries(hash)) {
+      const numericValue = Number(value)
+      if (Number.isFinite(numericValue)) {
+        merged[key] = String((Number(merged[key]) || 0) + numericValue)
+      } else if (merged[key] === undefined || merged[key] === null || merged[key] === '') {
+        merged[key] = value
+      }
+    }
+  }
+
+  return merged
+}
+
+function parseAccountUsageModelKey(key, granularity) {
+  if (typeof key !== 'string' || !granularity) {
+    return null
+  }
+
+  const patterns = {
+    daily: /^account_usage:model:daily:([^:]+):(.+):(\d{4}-\d{2}-\d{2})$/,
+    monthly: /^account_usage:model:monthly:([^:]+):(.+):(\d{4}-\d{2})$/,
+    hourly: /^account_usage:model:hourly:([^:]+):(.+):(\d{4}-\d{2}-\d{2}:\d{2})$/
+  }
+
+  const match = patterns[granularity]?.exec(key)
+  if (!match) {
+    return null
+  }
+
+  return {
+    usageId: match[1],
+    model: match[2],
+    bucket: match[3],
+    key
+  }
+}
+
 // 获取配置时区的 ISO 周（YYYY-Wxx 格式，周一到周日）
 function getWeekStringInTimezone(date = new Date()) {
   const tzDate = getDateInTimezone(date)
@@ -137,6 +248,7 @@ const WAIT_TIME_TTL_SECONDS = 86400 // 等待时间样本保留 1 天（滚动�
 const WAIT_TIME_SAMPLES_PER_KEY = 500 // 每个 API Key 保留的等待时间样本数
 const WAIT_TIME_SAMPLES_GLOBAL = 2000 // 全局保留的等待时间样本数
 const QUEUE_TTL_BUFFER_SECONDS = 30 // 排队计数器TTL缓冲时间
+const KIRO_LOGIN_SESSION_INDEX_KEY = 'kiro:login_session:index'
 
 class RedisClient {
   constructor() {
@@ -1388,7 +1500,8 @@ class RedisClient {
     ephemeral5mTokens = 0,
     ephemeral1hTokens = 0,
     model = 'unknown',
-    isLongContextRequest = false
+    isLongContextRequest = false,
+    accountType = null
   ) {
     const now = new Date()
     const today = getDateStringInTimezone(now)
@@ -1398,20 +1511,21 @@ class RedisClient {
       '0'
     )}`
     const currentHour = `${today}:${String(getHourInTimezone(now)).padStart(2, '0')}`
+    const internalAccountId = buildAccountUsageId(accountId, accountType)
 
     // 账户级别统计的键
-    const accountKey = `account_usage:${accountId}`
-    const accountDaily = `account_usage:daily:${accountId}:${today}`
-    const accountMonthly = `account_usage:monthly:${accountId}:${currentMonth}`
-    const accountHourly = `account_usage:hourly:${accountId}:${currentHour}`
+    const accountKey = `account_usage:${internalAccountId}`
+    const accountDaily = `account_usage:daily:${internalAccountId}:${today}`
+    const accountMonthly = `account_usage:monthly:${internalAccountId}:${currentMonth}`
+    const accountHourly = `account_usage:hourly:${internalAccountId}:${currentHour}`
 
     // 标准化模型名用于统计聚合
     const normalizedModel = this._normalizeModelName(model)
 
     // 账户按模型统计的键
-    const accountModelDaily = `account_usage:model:daily:${accountId}:${normalizedModel}:${today}`
-    const accountModelMonthly = `account_usage:model:monthly:${accountId}:${normalizedModel}:${currentMonth}`
-    const accountModelHourly = `account_usage:model:hourly:${accountId}:${normalizedModel}:${currentHour}`
+    const accountModelDaily = `account_usage:model:daily:${internalAccountId}:${normalizedModel}:${today}`
+    const accountModelMonthly = `account_usage:model:monthly:${internalAccountId}:${normalizedModel}:${currentMonth}`
+    const accountModelHourly = `account_usage:model:hourly:${internalAccountId}:${normalizedModel}:${currentHour}`
 
     // 处理token分配
     const finalInputTokens = inputTokens || 0
@@ -1426,7 +1540,6 @@ class RedisClient {
 
     // 构建统计操作数组
     const operations = [
-      // 账户总体统计
       this.client.hincrby(accountKey, 'totalTokens', coreTokens),
       this.client.hincrby(accountKey, 'totalInputTokens', finalInputTokens),
       this.client.hincrby(accountKey, 'totalOutputTokens', finalOutputTokens),
@@ -1437,7 +1550,6 @@ class RedisClient {
       this.client.hincrby(accountKey, 'totalAllTokens', actualTotalTokens),
       this.client.hincrby(accountKey, 'totalRequests', 1),
 
-      // 账户每日统计
       this.client.hincrby(accountDaily, 'tokens', coreTokens),
       this.client.hincrby(accountDaily, 'inputTokens', finalInputTokens),
       this.client.hincrby(accountDaily, 'outputTokens', finalOutputTokens),
@@ -1448,7 +1560,6 @@ class RedisClient {
       this.client.hincrby(accountDaily, 'allTokens', actualTotalTokens),
       this.client.hincrby(accountDaily, 'requests', 1),
 
-      // 账户每月统计
       this.client.hincrby(accountMonthly, 'tokens', coreTokens),
       this.client.hincrby(accountMonthly, 'inputTokens', finalInputTokens),
       this.client.hincrby(accountMonthly, 'outputTokens', finalOutputTokens),
@@ -1459,7 +1570,6 @@ class RedisClient {
       this.client.hincrby(accountMonthly, 'allTokens', actualTotalTokens),
       this.client.hincrby(accountMonthly, 'requests', 1),
 
-      // 账户每小时统计
       this.client.hincrby(accountHourly, 'tokens', coreTokens),
       this.client.hincrby(accountHourly, 'inputTokens', finalInputTokens),
       this.client.hincrby(accountHourly, 'outputTokens', finalOutputTokens),
@@ -1470,7 +1580,6 @@ class RedisClient {
       this.client.hincrby(accountHourly, 'allTokens', actualTotalTokens),
       this.client.hincrby(accountHourly, 'requests', 1),
 
-      // 添加模型级别的数据到hourly键中，以支持会话窗口的统计
       this.client.hincrby(accountHourly, `model:${normalizedModel}:inputTokens`, finalInputTokens),
       this.client.hincrby(
         accountHourly,
@@ -1500,7 +1609,6 @@ class RedisClient {
       this.client.hincrby(accountHourly, `model:${normalizedModel}:allTokens`, actualTotalTokens),
       this.client.hincrby(accountHourly, `model:${normalizedModel}:requests`, 1),
 
-      // 账户按模型统计 - 每日
       this.client.hincrby(accountModelDaily, 'inputTokens', finalInputTokens),
       this.client.hincrby(accountModelDaily, 'outputTokens', finalOutputTokens),
       this.client.hincrby(accountModelDaily, 'cacheCreateTokens', finalCacheCreateTokens),
@@ -1510,7 +1618,6 @@ class RedisClient {
       this.client.hincrby(accountModelDaily, 'allTokens', actualTotalTokens),
       this.client.hincrby(accountModelDaily, 'requests', 1),
 
-      // 账户按模型统计 - 每月
       this.client.hincrby(accountModelMonthly, 'inputTokens', finalInputTokens),
       this.client.hincrby(accountModelMonthly, 'outputTokens', finalOutputTokens),
       this.client.hincrby(accountModelMonthly, 'cacheCreateTokens', finalCacheCreateTokens),
@@ -1520,7 +1627,6 @@ class RedisClient {
       this.client.hincrby(accountModelMonthly, 'allTokens', actualTotalTokens),
       this.client.hincrby(accountModelMonthly, 'requests', 1),
 
-      // 账户按模型统计 - 每小时
       this.client.hincrby(accountModelHourly, 'inputTokens', finalInputTokens),
       this.client.hincrby(accountModelHourly, 'outputTokens', finalOutputTokens),
       this.client.hincrby(accountModelHourly, 'cacheCreateTokens', finalCacheCreateTokens),
@@ -1530,38 +1636,33 @@ class RedisClient {
       this.client.hincrby(accountModelHourly, 'allTokens', actualTotalTokens),
       this.client.hincrby(accountModelHourly, 'requests', 1),
 
-      // 设置过期时间
-      this.client.expire(accountDaily, 86400 * 32), // 32天过期
-      this.client.expire(accountMonthly, 86400 * 365), // 1年过期
-      this.client.expire(accountHourly, 86400 * 7), // 7天过期
-      this.client.expire(accountModelDaily, 86400 * 32), // 32天过期
-      this.client.expire(accountModelMonthly, 86400 * 365), // 1年过期
-      this.client.expire(accountModelHourly, 86400 * 7), // 7天过期
+      this.client.expire(accountDaily, 86400 * 32),
+      this.client.expire(accountMonthly, 86400 * 365),
+      this.client.expire(accountHourly, 86400 * 7),
+      this.client.expire(accountModelDaily, 86400 * 32),
+      this.client.expire(accountModelMonthly, 86400 * 365),
+      this.client.expire(accountModelHourly, 86400 * 7),
 
-      // 添加索引
-      this.client.sadd(`account_usage:hourly:index:${currentHour}`, accountId),
+      this.client.sadd(`account_usage:hourly:index:${currentHour}`, internalAccountId),
       this.client.sadd(
         `account_usage:model:hourly:index:${currentHour}`,
-        `${accountId}:${normalizedModel}`
+        `${internalAccountId}:${normalizedModel}`
       ),
       this.client.expire(`account_usage:hourly:index:${currentHour}`, 86400 * 7),
       this.client.expire(`account_usage:model:hourly:index:${currentHour}`, 86400 * 7),
-      // daily 索引
-      this.client.sadd(`account_usage:daily:index:${today}`, accountId),
+      this.client.sadd(`account_usage:daily:index:${today}`, internalAccountId),
       this.client.sadd(
         `account_usage:model:daily:index:${today}`,
-        `${accountId}:${normalizedModel}`
+        `${internalAccountId}:${normalizedModel}`
       ),
       this.client.expire(`account_usage:daily:index:${today}`, 86400 * 32),
       this.client.expire(`account_usage:model:daily:index:${today}`, 86400 * 32),
-      // 清理空标记
       this.client.del(`account_usage:hourly:index:${currentHour}:empty`),
       this.client.del(`account_usage:model:hourly:index:${currentHour}:empty`),
       this.client.del(`account_usage:daily:index:${today}:empty`),
       this.client.del(`account_usage:model:daily:index:${today}:empty`)
     ]
 
-    // 如果是 1M 上下文请求，添加额外的统计
     if (isLongContextRequest) {
       operations.push(
         this.client.hincrby(accountKey, 'totalLongContextInputTokens', finalInputTokens),
@@ -1956,34 +2057,39 @@ class RedisClient {
   }
 
   // 💰 计算账户的每日费用（基于模型使用，使用索引集合替代 KEYS）
-  async getAccountDailyCost(accountId) {
+  async getAccountDailyCost(accountId, accountType = null) {
     const CostCalculator = require('../utils/costCalculator')
     const today = getDateStringInTimezone()
-
-    // 使用索引集合替代 KEYS 命令
     const indexKey = `account_usage:model:daily:index:${today}`
     const allEntries = await this.client.smembers(indexKey)
+    const usageIds = new Set(getAccountUsageIdCandidates(accountId, accountType))
 
-    // 过滤出当前账户的条目（格式：accountId:model）
-    const accountPrefix = `${accountId}:`
     const accountModels = allEntries
-      .filter((entry) => entry.startsWith(accountPrefix))
-      .map((entry) => entry.substring(accountPrefix.length))
+      .map((entry) => {
+        const separatorIndex = entry.indexOf(':')
+        if (separatorIndex === -1) {
+          return null
+        }
+        return {
+          usageId: entry.slice(0, separatorIndex),
+          model: entry.slice(separatorIndex + 1)
+        }
+      })
+      .filter((entry) => entry && usageIds.has(entry.usageId))
 
     if (accountModels.length === 0) {
-      return 0
+      return this.getAccountDailyCostFallback(accountId, today, CostCalculator, accountType)
     }
 
-    // Pipeline 批量获取所有模型数据
     const pipeline = this.client.pipeline()
-    for (const model of accountModels) {
-      pipeline.hgetall(`account_usage:model:daily:${accountId}:${model}:${today}`)
+    for (const entry of accountModels) {
+      pipeline.hgetall(`account_usage:model:daily:${entry.usageId}:${entry.model}:${today}`)
     }
     const results = await pipeline.exec()
 
     let totalCost = 0
     for (let i = 0; i < accountModels.length; i++) {
-      const model = accountModels[i]
+      const { model } = accountModels[i]
       const [err, modelUsage] = results[i]
 
       if (!err && modelUsage && (modelUsage.inputTokens || modelUsage.outputTokens)) {
@@ -1994,7 +2100,6 @@ class RedisClient {
           cache_read_input_tokens: parseInt(modelUsage.cacheReadTokens || 0)
         }
 
-        // 添加 cache_creation 子对象以支持精确 ephemeral 定价
         const eph5m = parseInt(modelUsage.ephemeral5mTokens) || 0
         const eph1h = parseInt(modelUsage.ephemeral1hTokens) || 0
         if (eph5m > 0 || eph1h > 0) {
@@ -2006,10 +2111,6 @@ class RedisClient {
 
         const costResult = CostCalculator.calculateCost(usage, model)
         totalCost += costResult.costs.total
-
-        logger.debug(
-          `💰 Account ${accountId} daily cost for model ${model}: $${costResult.costs.total}`
-        )
       }
     }
 
@@ -2025,38 +2126,78 @@ class RedisClient {
 
     const CostCalculator = require('../utils/costCalculator')
     const today = getDateStringInTimezone()
+    const normalizedTargets = accountIds
+      .map((entry) => {
+        if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+          const accountId = entry.accountId || entry.id || entry.key
+          if (!accountId) {
+            return null
+          }
+
+          const normalizedId = String(accountId)
+          const accountType = normalizeAccountUsageType(entry.accountType || entry.platform || null)
+          return {
+            resultKey: entry.resultKey || normalizedId,
+            accountId: normalizedId,
+            accountType,
+            usageIds: getAccountUsageIdCandidates(normalizedId, accountType)
+          }
+        }
+
+        if (entry === null || entry === undefined || entry === '') {
+          return null
+        }
+
+        const normalizedId = String(entry)
+        return {
+          resultKey: normalizedId,
+          accountId: normalizedId,
+          accountType: null,
+          usageIds: getAccountUsageIdCandidates(normalizedId, null)
+        }
+      })
+      .filter(Boolean)
+
+    if (normalizedTargets.length === 0) {
+      return new Map()
+    }
+
+    const costMap = new Map(normalizedTargets.map((target) => [target.resultKey, 0]))
+
+    const targetsByUsageId = new Map()
+    const targetsByBareAccountId = new Map()
+    for (const target of normalizedTargets) {
+      for (const usageId of target.usageIds) {
+        if (!targetsByUsageId.has(usageId)) {
+          targetsByUsageId.set(usageId, [])
+        }
+        targetsByUsageId.get(usageId).push(target)
+      }
+
+      if (!target.accountType) {
+        if (!targetsByBareAccountId.has(target.accountId)) {
+          targetsByBareAccountId.set(target.accountId, [])
+        }
+        targetsByBareAccountId.get(target.accountId).push(target)
+      }
+    }
 
     // 一次获取索引
     const indexKey = `account_usage:model:daily:index:${today}`
     const allEntries = await this.client.smembers(indexKey)
 
-    // 按 accountId 分组
-    const accountIdSet = new Set(accountIds)
-    const entriesByAccount = new Map()
-    for (const entry of allEntries) {
-      const colonIndex = entry.indexOf(':')
-      if (colonIndex === -1) {
-        continue
-      }
-      const accountId = entry.substring(0, colonIndex)
-      const model = entry.substring(colonIndex + 1)
-      if (accountIdSet.has(accountId)) {
-        if (!entriesByAccount.has(accountId)) {
-          entriesByAccount.set(accountId, [])
-        }
-        entriesByAccount.get(accountId).push(model)
-      }
-    }
-
-    const costMap = new Map(accountIds.map((id) => [id, 0]))
-
     // 如果索引为空，回退到 KEYS 命令（兼容旧数据）
     if (allEntries.length === 0) {
       logger.debug('💰 Daily cost index empty, falling back to KEYS for batch cost calculation')
-      for (const accountId of accountIds) {
+      for (const target of normalizedTargets) {
         try {
-          const cost = await this.getAccountDailyCostFallback(accountId, today, CostCalculator)
-          costMap.set(accountId, cost)
+          const cost = await this.getAccountDailyCostFallback(
+            target.accountId,
+            today,
+            CostCalculator,
+            target.accountType
+          )
+          costMap.set(target.resultKey, cost)
         } catch {
           // 忽略单个账户的错误
         }
@@ -2064,13 +2205,29 @@ class RedisClient {
       return costMap
     }
 
-    // Pipeline 批量获取所有模型数据
     const pipeline = this.client.pipeline()
     const queryOrder = []
-    for (const [accountId, models] of entriesByAccount) {
-      for (const model of models) {
-        pipeline.hgetall(`account_usage:model:daily:${accountId}:${model}:${today}`)
-        queryOrder.push({ accountId, model })
+    for (const entry of allEntries) {
+      const separatorIndex = entry.indexOf(':')
+      if (separatorIndex === -1) {
+        continue
+      }
+
+      const usageId = entry.slice(0, separatorIndex)
+      const model = entry.slice(separatorIndex + 1)
+      const matchedTargets = new Set(targetsByUsageId.get(usageId) || [])
+      const parsedUsageId = parseAccountUsageId(usageId)
+
+      for (const target of targetsByBareAccountId.get(parsedUsageId.accountId) || []) {
+        matchedTargets.add(target)
+      }
+
+      for (const target of matchedTargets) {
+        pipeline.hgetall(`account_usage:model:daily:${usageId}:${model}:${today}`)
+        queryOrder.push({
+          resultKey: target.resultKey,
+          model
+        })
       }
     }
 
@@ -2081,7 +2238,7 @@ class RedisClient {
     const results = await pipeline.exec()
 
     for (let i = 0; i < queryOrder.length; i++) {
-      const { accountId, model } = queryOrder[i]
+      const { resultKey, model } = queryOrder[i]
       const [err, modelUsage] = results[i]
 
       if (!err && modelUsage && (modelUsage.inputTokens || modelUsage.outputTokens)) {
@@ -2092,7 +2249,6 @@ class RedisClient {
           cache_read_input_tokens: parseInt(modelUsage.cacheReadTokens || 0)
         }
 
-        // 添加 cache_creation 子对象以支持精确 ephemeral 定价
         const eph5m = parseInt(modelUsage.ephemeral5mTokens) || 0
         const eph1h = parseInt(modelUsage.ephemeral1hTokens) || 0
         if (eph5m > 0 || eph1h > 0) {
@@ -2103,7 +2259,7 @@ class RedisClient {
         }
 
         const costResult = CostCalculator.calculateCost(usage, model)
-        costMap.set(accountId, costMap.get(accountId) + costResult.costs.total)
+        costMap.set(resultKey, (costMap.get(resultKey) || 0) + costResult.costs.total)
       }
     }
 
@@ -2111,9 +2267,15 @@ class RedisClient {
   }
 
   // 💰 回退方法：计算单个账户的每日费用（使用 scanKeys 替代 keys）
-  async getAccountDailyCostFallback(accountId, today, CostCalculator) {
-    const pattern = `account_usage:model:daily:${accountId}:*:${today}`
-    const modelKeys = await this.scanKeys(pattern)
+  async getAccountDailyCostFallback(accountId, today, CostCalculator, accountType = null) {
+    const usageIds = getAccountUsageIdCandidates(accountId, accountType)
+    const modelKeys = []
+
+    for (const usageId of usageIds) {
+      const pattern = `account_usage:model:daily:${usageId}:*:${today}`
+      const scannedKeys = await this.scanKeys(pattern)
+      modelKeys.push(...scannedKeys)
+    }
 
     if (!modelKeys || modelKeys.length === 0) {
       return 0
@@ -2133,8 +2295,11 @@ class RedisClient {
         continue
       }
 
-      const parts = key.split(':')
-      const model = parts[4]
+      const parsedKey = parseAccountUsageModelKey(key, 'daily')
+      const model = parsedKey?.model
+      if (!model) {
+        continue
+      }
 
       if (modelUsage.inputTokens || modelUsage.outputTokens) {
         const usage = {
@@ -2144,7 +2309,6 @@ class RedisClient {
           cache_read_input_tokens: parseInt(modelUsage.cacheReadTokens || 0)
         }
 
-        // 添加 cache_creation 子对象以支持精确 ephemeral 定价
         const eph5m = parseInt(modelUsage.ephemeral5mTokens) || 0
         const eph1h = parseInt(modelUsage.ephemeral1hTokens) || 0
         if (eph5m > 0 || eph1h > 0) {
@@ -2164,62 +2328,100 @@ class RedisClient {
 
   // 📊 获取账户使用统计
   async getAccountUsageStats(accountId, accountType = null) {
-    const accountKey = `account_usage:${accountId}`
     const today = getDateStringInTimezone()
-    const accountDailyKey = `account_usage:daily:${accountId}:${today}`
     const tzDate = getDateInTimezone()
     const currentMonth = `${tzDate.getUTCFullYear()}-${String(tzDate.getUTCMonth() + 1).padStart(
       2,
       '0'
     )}`
-    const accountMonthlyKey = `account_usage:monthly:${accountId}:${currentMonth}`
+    const accountUsageIds = getAccountUsageIdCandidates(accountId, accountType)
+
+    const loadMergedUsageHash = async (buildKey) => {
+      const hashes = await Promise.all(
+        accountUsageIds.map((usageId) => this.client.hgetall(buildKey(usageId)))
+      )
+      return mergeUsageHashes(...hashes)
+    }
 
     const [total, daily, monthly] = await Promise.all([
-      this.client.hgetall(accountKey),
-      this.client.hgetall(accountDailyKey),
-      this.client.hgetall(accountMonthlyKey)
+      loadMergedUsageHash((usageId) => `account_usage:${usageId}`),
+      loadMergedUsageHash((usageId) => `account_usage:daily:${usageId}:${today}`),
+      loadMergedUsageHash((usageId) => `account_usage:monthly:${usageId}:${currentMonth}`)
     ])
 
-    // 获取账户创建时间来计算平均值 - 支持不同类型的账号
-    let accountData = {}
-    if (accountType === 'droid') {
-      accountData = await this.client.hgetall(`droid:account:${accountId}`)
-    } else if (accountType === 'openai') {
-      accountData = await this.client.hgetall(`openai:account:${accountId}`)
-    } else if (accountType === 'openai-responses') {
-      accountData = await this.client.hgetall(`openai_responses_account:${accountId}`)
-    } else {
-      // 尝试多个前缀（优先 claude:account:）
-      accountData = await this.client.hgetall(`claude:account:${accountId}`)
-      if (!accountData.createdAt) {
-        accountData = await this.client.hgetall(`claude_account:${accountId}`)
+    const loadHashAccount = async (key) => {
+      const data = await this.client.hgetall(key)
+      return data && Object.keys(data).length > 0 ? data : {}
+    }
+
+    const loadStringAccount = async (key) => {
+      const raw = await this.client.get(key)
+      if (!raw) {
+        return {}
       }
-      if (!accountData.createdAt) {
-        accountData = await this.client.hgetall(`openai:account:${accountId}`)
-      }
-      if (!accountData.createdAt) {
-        accountData = await this.client.hgetall(`openai_responses_account:${accountId}`)
-      }
-      if (!accountData.createdAt) {
-        accountData = await this.client.hgetall(`openai_account:${accountId}`)
-      }
-      if (!accountData.createdAt) {
-        accountData = await this.client.hgetall(`droid:account:${accountId}`)
+
+      try {
+        const parsed = JSON.parse(raw)
+        return parsed && typeof parsed === 'object' ? parsed : {}
+      } catch {
+        return {}
       }
     }
+
+    let accountData = {}
+    if (accountType === 'claude-console') {
+      accountData = await loadHashAccount(`claude_console_account:${accountId}`)
+    } else if (accountType === 'ccr') {
+      accountData = await loadHashAccount(`ccr_account:${accountId}`)
+    } else if (accountType === 'droid') {
+      accountData = await loadHashAccount(`droid:account:${accountId}`)
+    } else if (accountType === 'openai') {
+      accountData = await loadHashAccount(`openai:account:${accountId}`)
+    } else if (accountType === 'openai-responses') {
+      accountData = await loadHashAccount(`openai_responses_account:${accountId}`)
+    } else if (accountType === 'azure-openai' || accountType === 'azure_openai') {
+      accountData = await loadHashAccount(`azure_openai:account:${accountId}`)
+    } else if (accountType === 'gemini') {
+      accountData = await loadHashAccount(`gemini_account:${accountId}`)
+    } else if (accountType === 'gemini-api') {
+      accountData = await loadHashAccount(`gemini_api_account:${accountId}`)
+    } else if (accountType === 'bedrock') {
+      accountData = await loadStringAccount(`bedrock_account:${accountId}`)
+    } else if (accountType === 'kiro') {
+      accountData = await loadHashAccount(`kiro:account:${accountId}`)
+    } else {
+      const fallbackLoaders = [
+        () => loadHashAccount(`claude:account:${accountId}`),
+        () => loadHashAccount(`claude_console_account:${accountId}`),
+        () => loadHashAccount(`ccr_account:${accountId}`),
+        () => loadHashAccount(`openai:account:${accountId}`),
+        () => loadHashAccount(`openai_responses_account:${accountId}`),
+        () => loadHashAccount(`azure_openai:account:${accountId}`),
+        () => loadHashAccount(`gemini_account:${accountId}`),
+        () => loadHashAccount(`gemini_api_account:${accountId}`),
+        () => loadHashAccount(`droid:account:${accountId}`),
+        () => loadHashAccount(`kiro:account:${accountId}`),
+        () => loadStringAccount(`bedrock_account:${accountId}`)
+      ]
+
+      for (const loader of fallbackLoaders) {
+        accountData = await loader()
+        if (accountData.createdAt) {
+          break
+        }
+      }
+    }
+
     const createdAt = accountData.createdAt ? new Date(accountData.createdAt) : new Date()
     const now = new Date()
     const daysSinceCreated = Math.max(1, Math.ceil((now - createdAt) / (1000 * 60 * 60 * 24)))
 
-    const totalTokens = parseInt(total.totalTokens) || 0
+    const totalTokens = parseInt(total.totalTokens) || parseInt(total.totalAllTokens) || 0
     const totalRequests = parseInt(total.totalRequests) || 0
-
-    // 计算平均RPM和TPM
     const totalMinutes = Math.max(1, daysSinceCreated * 24 * 60)
     const avgRPM = totalRequests / totalMinutes
     const avgTPM = totalTokens / totalMinutes
 
-    // 处理账户统计数据
     const handleAccountData = (data) => {
       const tokens = parseInt(data.totalTokens) || parseInt(data.tokens) || 0
       const inputTokens = parseInt(data.totalInputTokens) || parseInt(data.inputTokens) || 0
@@ -2231,16 +2433,13 @@ class RedisClient {
         parseInt(data.totalCacheReadTokens) || parseInt(data.cacheReadTokens) || 0
       const allTokens = parseInt(data.totalAllTokens) || parseInt(data.allTokens) || 0
 
-      const actualAllTokens =
-        allTokens || inputTokens + outputTokens + cacheCreateTokens + cacheReadTokens
-
       return {
         tokens,
         inputTokens,
         outputTokens,
         cacheCreateTokens,
         cacheReadTokens,
-        allTokens: actualAllTokens,
+        allTokens: allTokens || inputTokens + outputTokens + cacheCreateTokens + cacheReadTokens,
         requests
       }
     }
@@ -2248,9 +2447,7 @@ class RedisClient {
     const totalData = handleAccountData(total)
     const dailyData = handleAccountData(daily)
     const monthlyData = handleAccountData(monthly)
-
-    // 获取每日费用（基于模型使用）
-    const dailyCost = await this.getAccountDailyCost(accountId)
+    const dailyCost = await this.getAccountDailyCost(accountId, accountType)
 
     return {
       accountId,
@@ -2272,37 +2469,141 @@ class RedisClient {
   // 📈 获取所有账户的使用统计
   async getAllAccountsUsageStats() {
     try {
-      // 使用 getAllIdsByIndex 获取账户 ID（自动处理索引/SCAN 回退）
-      const accountIds = await this.getAllIdsByIndex(
-        'claude:account:index',
-        'claude:account:*',
-        /^claude:account:(.+)$/
-      )
+      const accountSources = [
+        {
+          platform: 'claude',
+          accountType: 'claude',
+          indexKey: 'claude:account:index',
+          scanPattern: 'claude:account:*',
+          regex: /^claude:account:(.+)$/,
+          load: async (accountId) => this.client.hgetall(`claude:account:${accountId}`)
+        },
+        {
+          platform: 'claude-console',
+          accountType: 'claude-console',
+          indexKey: 'claude_console_account:index',
+          scanPattern: 'claude_console_account:*',
+          regex: /^claude_console_account:(.+)$/,
+          load: async (accountId) => this.client.hgetall(`claude_console_account:${accountId}`)
+        },
+        {
+          platform: 'ccr',
+          accountType: 'ccr',
+          indexKey: 'ccr_account:index',
+          scanPattern: 'ccr_account:*',
+          regex: /^ccr_account:(.+)$/,
+          load: async (accountId) => this.client.hgetall(`ccr_account:${accountId}`)
+        },
+        {
+          platform: 'openai',
+          accountType: 'openai',
+          indexKey: 'openai:account:index',
+          scanPattern: 'openai:account:*',
+          regex: /^openai:account:(.+)$/,
+          load: async (accountId) => this.client.hgetall(`openai:account:${accountId}`)
+        },
+        {
+          platform: 'openai-responses',
+          accountType: 'openai-responses',
+          indexKey: 'openai_responses_account:index',
+          scanPattern: 'openai_responses_account:*',
+          regex: /^openai_responses_account:(.+)$/,
+          load: async (accountId) => this.client.hgetall(`openai_responses_account:${accountId}`)
+        },
+        {
+          platform: 'azure-openai',
+          accountType: 'azure-openai',
+          indexKey: 'azure_openai:account:index',
+          scanPattern: 'azure_openai:account:*',
+          regex: /^azure_openai:account:(.+)$/,
+          load: async (accountId) => this.client.hgetall(`azure_openai:account:${accountId}`)
+        },
+        {
+          platform: 'gemini',
+          accountType: 'gemini',
+          indexKey: 'gemini_account:index',
+          scanPattern: 'gemini_account:*',
+          regex: /^gemini_account:(.+)$/,
+          load: async (accountId) => this.client.hgetall(`gemini_account:${accountId}`)
+        },
+        {
+          platform: 'gemini-api',
+          accountType: 'gemini-api',
+          indexKey: 'gemini_api_account:index',
+          scanPattern: 'gemini_api_account:*',
+          regex: /^gemini_api_account:(.+)$/,
+          load: async (accountId) => this.client.hgetall(`gemini_api_account:${accountId}`)
+        },
+        {
+          platform: 'droid',
+          accountType: 'droid',
+          indexKey: 'droid:account:index',
+          scanPattern: 'droid:account:*',
+          regex: /^droid:account:(.+)$/,
+          load: async (accountId) => this.client.hgetall(`droid:account:${accountId}`)
+        },
+        {
+          platform: 'bedrock',
+          accountType: 'bedrock',
+          indexKey: 'bedrock_account:index',
+          scanPattern: 'bedrock_account:*',
+          regex: /^bedrock_account:(.+)$/,
+          load: async (accountId) => {
+            const raw = await this.client.get(`bedrock_account:${accountId}`)
+            if (!raw) {
+              return {}
+            }
 
-      if (accountIds.length === 0) {
-        return []
-      }
+            try {
+              const parsed = JSON.parse(raw)
+              return parsed && typeof parsed === 'object' ? parsed : {}
+            } catch {
+              return {}
+            }
+          }
+        },
+        {
+          platform: 'kiro',
+          accountType: 'kiro',
+          indexKey: 'kiro:account:index',
+          scanPattern: 'kiro:account:*',
+          regex: /^kiro:account:(.+)$/,
+          load: async (accountId) => this.client.hgetall(`kiro:account:${accountId}`)
+        }
+      ]
 
       const accountStats = []
 
-      for (const accountId of accountIds) {
-        const accountKey = `claude:account:${accountId}`
-        const accountData = await this.client.hgetall(accountKey)
+      for (const source of accountSources) {
+        const accountIds = await this.getAllIdsByIndex(
+          source.indexKey,
+          source.scanPattern,
+          source.regex
+        )
 
-        if (accountData && accountData.name) {
-          const stats = await this.getAccountUsageStats(accountId)
-          accountStats.push({
-            id: accountId,
-            name: accountData.name,
-            email: accountData.email || '',
-            status: accountData.status || 'unknown',
-            isActive: accountData.isActive === 'true',
-            ...stats
-          })
+        for (const accountId of accountIds) {
+          const accountData = await source.load(accountId)
+
+          if (
+            accountData &&
+            Object.keys(accountData).length > 0 &&
+            (accountData.name || accountData.email)
+          ) {
+            const stats = await this.getAccountUsageStats(accountId, source.accountType)
+            accountStats.push({
+              id: accountId,
+              name: accountData.name || accountData.email || accountId,
+              email: accountData.email || accountData.ownerEmail || '',
+              status: accountData.status || 'unknown',
+              isActive: accountData.isActive === 'true' || accountData.isActive === true,
+              platform: source.platform,
+              accountType: source.accountType,
+              ...stats
+            })
+          }
         }
       }
 
-      // 按当日token使用量排序
       accountStats.sort((a, b) => (b.daily.allTokens || 0) - (a.daily.allTokens || 0))
 
       return accountStats
@@ -2476,6 +2777,27 @@ class RedisClient {
     return await this.client.hgetall(key)
   }
 
+  async getKiroAuditEvents(accountId, limit = 50) {
+    const client = this.getClientSafe()
+    if (!client) {
+      return []
+    }
+
+    const max = Math.min(Math.max(parseInt(limit, 10) || 50, 1), 200)
+    const key = `kiro:audit:${accountId}`
+    const records = await client.lrange(key, 0, Math.max(0, max - 1))
+
+    return records
+      .map((record) => {
+        try {
+          return JSON.parse(record)
+        } catch {
+          return null
+        }
+      })
+      .filter(Boolean)
+  }
+
   async getAllKiroAccounts() {
     const accountIds = await this.getAllIdsByIndex(
       'kiro:account:index',
@@ -2622,6 +2944,113 @@ class RedisClient {
 
   async deleteOAuthSession(sessionId) {
     const key = `oauth:${sessionId}`
+    return await this.client.del(key)
+  }
+
+  async setKiroLoginSession(sessionId, data, ttlSeconds = 900) {
+    const key = `kiro:login_session:${sessionId}`
+    const serializedData = {}
+
+    for (const [dataKey, value] of Object.entries(data)) {
+      if (typeof value === 'object' && value !== null) {
+        serializedData[dataKey] = JSON.stringify(value)
+      } else {
+        serializedData[dataKey] = value
+      }
+    }
+
+    await this.client.hset(key, serializedData)
+    await this.client.expire(key, ttlSeconds)
+    await this.client.sadd(KIRO_LOGIN_SESSION_INDEX_KEY, sessionId)
+  }
+
+  async getKiroLoginSession(sessionId) {
+    const key = `kiro:login_session:${sessionId}`
+    const data = await this.client.hgetall(key)
+
+    if (!data || Object.keys(data).length === 0) {
+      return null
+    }
+
+    for (const [dataKey, value] of Object.entries(data)) {
+      if (typeof value !== 'string') {
+        continue
+      }
+
+      if ((value.startsWith('{') && value.endsWith('}')) || (value.startsWith('[') && value.endsWith(']'))) {
+        try {
+          data[dataKey] = JSON.parse(value)
+        } catch {
+          data[dataKey] = value
+        }
+      }
+    }
+
+    return data
+  }
+
+  async updateKiroLoginSession(sessionId, partial, ttlSeconds) {
+    const key = `kiro:login_session:${sessionId}`
+    const existing = await this.getKiroLoginSession(sessionId)
+    if (!existing) {
+      return null
+    }
+
+    const nextData = {
+      ...existing,
+      ...partial
+    }
+
+    let effectiveTtl = ttlSeconds
+    if (!Number.isFinite(effectiveTtl) || effectiveTtl <= 0) {
+      const currentTtl = await this.client.ttl(key)
+      effectiveTtl = Number.isFinite(currentTtl) && currentTtl > 0 ? currentTtl : 900
+    }
+
+    await this.setKiroLoginSession(sessionId, nextData, effectiveTtl)
+    return nextData
+  }
+
+  async deleteKiroLoginSession(sessionId) {
+    const key = `kiro:login_session:${sessionId}`
+    const deleted = await this.client.del(key)
+    await this.client.srem(KIRO_LOGIN_SESSION_INDEX_KEY, sessionId)
+    return deleted
+  }
+
+  async listKiroLoginSessionIds() {
+    const sessionIds = await this.client.smembers(KIRO_LOGIN_SESSION_INDEX_KEY)
+    if (!Array.isArray(sessionIds) || sessionIds.length === 0) {
+      return []
+    }
+
+    const activeSessionIds = []
+    const staleSessionIds = []
+
+    for (const sessionId of sessionIds) {
+      const session = await this.getKiroLoginSession(sessionId)
+      if (session) {
+        activeSessionIds.push(sessionId)
+      } else {
+        staleSessionIds.push(sessionId)
+      }
+    }
+
+    if (staleSessionIds.length > 0) {
+      await this.client.srem(KIRO_LOGIN_SESSION_INDEX_KEY, ...staleSessionIds)
+    }
+
+    return activeSessionIds
+  }
+
+  async acquireKiroLoginSessionLock(sessionId, ttlSeconds = 30) {
+    const key = `kiro:login_session:lock:${sessionId}`
+    const acquired = await this.client.set(key, '1', 'EX', ttlSeconds, 'NX')
+    return acquired === 'OK'
+  }
+
+  async releaseKiroLoginSessionLock(sessionId) {
+    const key = `kiro:login_session:lock:${sessionId}`
     return await this.client.del(key)
   }
 
@@ -5335,6 +5764,18 @@ redisClient.cleanupSystemMetrics = async function () {
 
   logger.success(`✅ 清理完成: 删除 ${toDelete.length} 个过期的系统分钟统计 key`)
   return { cleaned: toDelete.length }
+}
+
+redisClient.buildAccountUsageId = function (accountId, accountType = null) {
+  return buildAccountUsageId(accountId, accountType)
+}
+
+redisClient.getAccountUsageIdCandidates = function (accountId, accountType = null) {
+  return getAccountUsageIdCandidates(accountId, accountType)
+}
+
+redisClient.parseAccountUsageId = function (internalId) {
+  return parseAccountUsageId(internalId)
 }
 
 module.exports = redisClient
