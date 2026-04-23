@@ -3,6 +3,7 @@ const claudeRelayService = require('../services/relay/claudeRelayService')
 const claudeConsoleRelayService = require('../services/relay/claudeConsoleRelayService')
 const bedrockRelayService = require('../services/relay/bedrockRelayService')
 const ccrRelayService = require('../services/relay/ccrRelayService')
+const kiroRelayService = require('../services/relay/kiroRelayService')
 const bedrockAccountService = require('../services/account/bedrockAccountService')
 const unifiedClaudeScheduler = require('../services/scheduler/unifiedClaudeScheduler')
 const apiKeyService = require('../services/apiKeyService')
@@ -27,6 +28,36 @@ const {
   handleAnthropicCountTokensToGemini
 } = require('../services/anthropicGeminiBridgeService')
 const router = express.Router()
+const KIRO_ALLOWED_ENDPOINTS = new Set([
+  'POST /v1/messages',
+  'GET /v1/models',
+  'POST /v1/messages/count_tokens'
+])
+
+function isKiroEndpointAllowed(req) {
+  const normalizedPath = req.path.replace(/\/+$/, '') || '/'
+  const endpointKey = `${req.method.toUpperCase()} ${normalizedPath}`
+  return KIRO_ALLOWED_ENDPOINTS.has(endpointKey)
+}
+
+router.use((req, res, next) => {
+  if (req._anthropicVendor !== 'kiro') {
+    return next()
+  }
+
+  if (isKiroEndpointAllowed(req)) {
+    return next()
+  }
+
+  return authenticateApiKey(req, res, () =>
+    res.status(501).json({
+      error: {
+        type: 'not_implemented',
+        message: `Unsupported Kiro endpoint: ${req.method.toUpperCase()} ${req.path}`
+      }
+    })
+  )
+})
 
 function queueRateLimitUpdate(
   rateLimitInfo,
@@ -215,6 +246,10 @@ async function handleMessagesRequest(req, res) {
     if (forcedVendor === 'gemini-cli' || forcedVendor === 'antigravity') {
       const baseModel = (req.body.model || '').trim()
       return await handleAnthropicMessagesToGemini(req, res, { vendor: forcedVendor, baseModel })
+    }
+
+    if (forcedVendor === 'kiro') {
+      return await kiroRelayService.handleMessages(req, res)
     }
 
     // 检查是否为流式请求
@@ -1479,6 +1514,9 @@ router.get('/v1/models', authenticateApiKey, async (req, res) => {
     // Claude Code / Anthropic baseUrl 的分流：/antigravity/api/v1/models 返回 Antigravity 实时模型列表
     //（通过 v1internal:fetchAvailableModels），避免依赖静态 modelService 列表。
     const forcedVendor = req._anthropicVendor || null
+    if (forcedVendor === 'kiro') {
+      return await kiroRelayService.handleModels(req, res)
+    }
     if (forcedVendor === 'antigravity') {
       if (!apiKeyService.hasPermission(req.apiKey?.permissions, 'gemini')) {
         return res.status(403).json({
@@ -1690,6 +1728,10 @@ router.post('/v1/messages/count_tokens', authenticateApiKey, async (req, res) =>
 
   if (requiredService === 'gemini') {
     return await handleAnthropicCountTokensToGemini(req, res, { vendor: forcedVendor })
+  }
+
+  if (forcedVendor === 'kiro') {
+    return await kiroRelayService.handleCountTokens(req, res)
   }
 
   // 🔗 会话绑定验证（与 messages 端点保持一致）

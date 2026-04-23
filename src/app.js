@@ -350,6 +350,14 @@ class Application {
         },
         apiRoutes
       )
+      this.app.use(
+        '/kiro/api',
+        (req, res, next) => {
+          req._anthropicVendor = 'kiro'
+          next()
+        },
+        apiRoutes
+      )
       this.app.use('/admin', adminRoutes)
       this.app.use('/users', userRoutes)
       // 使用 web 路由（包含 auth 和页面重定向）

@@ -26,6 +26,7 @@ const CLIENT_DEFINITIONS = {
       '/claude/v1/models',
       '/antigravity/api/',
       '/gemini-cli/api/',
+      '/kiro/api/',
       '/api/event_logging',
       '/v1/messages',
       '/v1/models',

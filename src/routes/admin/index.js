@@ -5,6 +5,7 @@
 
 const express = require('express')
 const router = express.Router()
+const { authenticateAdmin } = require('../../middleware/auth')
 
 // 导入所有子路由
 const apiKeysRoutes = require('./apiKeys')
@@ -30,6 +31,7 @@ const serviceRatesRoutes = require('./serviceRates')
 const quotaCardsRoutes = require('./quotaCards')
 const errorHistoryRoutes = require('./errorHistory')
 const requestDetailsRoutes = require('./requestDetails')
+const kiroAccountsRoutes = require('./kiroAccounts')
 
 // 挂载所有子路由
 // 使用完整路径的模块（直接挂载到根路径）
@@ -58,5 +60,6 @@ router.use('/ccr-accounts', ccrAccountsRoutes)
 router.use('/bedrock-accounts', bedrockAccountsRoutes)
 router.use('/gemini-accounts', geminiAccountsRoutes)
 router.use('/openai-accounts', openaiAccountsRoutes)
+router.use('/kiro-accounts', authenticateAdmin, kiroAccountsRoutes)
 
 module.exports = router
