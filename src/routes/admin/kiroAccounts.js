@@ -1,13 +1,17 @@
 const express = require('express')
+const kiroAccountService = require('../../services/account/kiroAccountService')
+const logger = require('../../utils/logger')
 
 const router = express.Router()
 
-// Kiro 账户管理占位路由，后续任务补充具体能力。
-router.get('/', (_req, res) => {
-  res.json({
-    success: true,
-    data: []
-  })
+router.get('/', async (_req, res) => {
+  try {
+    const accounts = await kiroAccountService.getAllAccounts()
+    return res.json({ success: true, data: accounts })
+  } catch (error) {
+    logger.error('❌ Failed to get Kiro accounts:', error)
+    return res.status(500).json({ success: false, error: error.message })
+  }
 })
 
 module.exports = router

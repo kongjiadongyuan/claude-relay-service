@@ -2464,6 +2464,42 @@ class RedisClient {
     return await this.client.del(key)
   }
 
+  async setKiroAccount(accountId, accountData) {
+    const key = `kiro:account:${accountId}`
+    await this.client.hset(key, accountData)
+    await this.client.sadd('kiro:account:index', accountId)
+    await this.client.del('kiro:account:index:empty')
+  }
+
+  async getKiroAccount(accountId) {
+    const key = `kiro:account:${accountId}`
+    return await this.client.hgetall(key)
+  }
+
+  async getAllKiroAccounts() {
+    const accountIds = await this.getAllIdsByIndex(
+      'kiro:account:index',
+      'kiro:account:*',
+      /^kiro:account:(.+)$/
+    )
+    if (accountIds.length === 0) {
+      return []
+    }
+
+    const keys = accountIds.map((id) => `kiro:account:${id}`)
+    const pipeline = this.client.pipeline()
+    keys.forEach((key) => pipeline.hgetall(key))
+    const results = await pipeline.exec()
+
+    const accounts = []
+    results.forEach(([err, accountData], index) => {
+      if (!err && accountData && Object.keys(accountData).length > 0) {
+        accounts.push({ id: accountIds[index], ...accountData })
+      }
+    })
+    return accounts
+  }
+
   async setOpenAiAccount(accountId, accountData) {
     const key = `openai:account:${accountId}`
     await this.client.hset(key, accountData)
