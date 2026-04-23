@@ -248,7 +248,7 @@ async function handleMessagesRequest(req, res) {
       return await handleAnthropicMessagesToGemini(req, res, { vendor: forcedVendor, baseModel })
     }
 
-    if (forcedVendor === 'kiro') {
+    if (forcedVendor === 'kiro' && req.path === '/v1/messages') {
       return await kiroRelayService.handleMessages(req, res)
     }
 

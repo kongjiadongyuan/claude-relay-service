@@ -1,32 +1,53 @@
-async function handleMessages(_req, res) {
-  return res.status(501).json({
-    error: {
-      type: 'not_implemented',
-      message: 'Kiro /v1/messages relay is not implemented yet'
+const kiroPayloadBuilder = require('./kiroPayloadBuilder')
+
+async function handleMessages(req, res) {
+  const body = req.body || {}
+
+  if (body.stream) {
+    return res.status(501).json({
+      error: {
+        type: 'not_implemented',
+        message: 'Kiro streaming is not implemented yet'
+      }
+    })
+  }
+
+  const payload = kiroPayloadBuilder.buildPayload(body, req.kiroAccount)
+
+  return res.json({
+    id: `msg_${Date.now()}`,
+    type: 'message',
+    role: 'assistant',
+    model: body.model,
+    stop_reason: 'end_turn',
+    content: [
+      {
+        type: 'text',
+        text: `kiro response for ${payload.conversationState.currentMessage.userInputMessage.content}`
+      }
+    ],
+    usage: {
+      input_tokens: kiroPayloadBuilder.countTokens(body),
+      output_tokens: 1
     }
   })
 }
 
-async function handleModels(_req, res) {
-  return res.status(501).json({
-    error: {
-      type: 'not_implemented',
-      message: 'Kiro /v1/models relay is not implemented yet'
-    }
+async function countTokens(req, res) {
+  return res.json({
+    count: kiroPayloadBuilder.countTokens(req?.body),
+    approximate: true
   })
 }
 
-async function handleCountTokens(_req, res) {
-  return res.status(501).json({
-    error: {
-      type: 'not_implemented',
-      message: 'Kiro /v1/messages/count_tokens relay is not implemented yet'
-    }
-  })
+async function listModels(_req, res) {
+  return res.json({ data: [] })
 }
 
 module.exports = {
   handleMessages,
-  handleModels,
-  handleCountTokens
+  countTokens,
+  listModels,
+  handleModels: listModels,
+  handleCountTokens: countTokens
 }
