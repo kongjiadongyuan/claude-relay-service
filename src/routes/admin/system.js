@@ -1,6 +1,4 @@
 const express = require('express')
-const fs = require('fs')
-const path = require('path')
 const axios = require('axios')
 const claudeCodeHeadersService = require('../../services/claudeCodeHeadersService')
 const claudeAccountService = require('../../services/account/claudeAccountService')
@@ -8,6 +6,7 @@ const redis = require('../../models/redis')
 const { authenticateAdmin } = require('../../middleware/auth')
 const logger = require('../../utils/logger')
 const config = require('../../../config/config')
+const { getAppVersion } = require('../../utils/commonHelper')
 
 const router = express.Router()
 
@@ -69,8 +68,14 @@ router.delete('/claude-code-headers/:accountId', authenticateAdmin, async (req, 
 
 // 版本比较函数
 function compareVersions(current, latest) {
+  const normalizeVersion = (version) =>
+    String(version || '')
+      .trim()
+      .replace(/^v/i, '')
+      .split(/[+-]/)[0]
+
   const parseVersion = (v) => {
-    const parts = v.split('.').map(Number)
+    const parts = normalizeVersion(v).split('.').map(Number)
     return {
       major: parts[0] || 0,
       minor: parts[1] || 0,
@@ -91,14 +96,7 @@ function compareVersions(current, latest) {
 }
 
 router.get('/check-updates', authenticateAdmin, async (req, res) => {
-  // 读取当前版本
-  const versionPath = path.join(__dirname, '../../../VERSION')
-  let currentVersion = '1.0.0'
-  try {
-    currentVersion = fs.readFileSync(versionPath, 'utf8').trim()
-  } catch (err) {
-    logger.warn('⚠️ Could not read VERSION file:', err.message)
-  }
+  const currentVersion = getAppVersion()
 
   try {
     // 从缓存获取

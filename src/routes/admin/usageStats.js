@@ -437,7 +437,7 @@ router.get('/accounts/:accountId/usage-history', authenticateAdmin, async (req, 
       'gemini-api': 'gemini-2.0-flash',
       droid: 'unknown',
       bedrock: 'us.anthropic.claude-3-5-sonnet-20241022-v2:0',
-      kiro: 'kiro-claude-sonnet-4-5'
+      kiro: 'claude-sonnet-4.5'
     }
 
     // 获取账户信息以获取创建时间
@@ -1594,7 +1594,7 @@ router.get('/account-usage-trend', authenticateAdmin, async (req, res) => {
       claude: 'claude-3-5-sonnet-20241022',
       openai: 'gpt-4o-mini-2024-07-18',
       gemini: 'gemini-1.5-flash',
-      kiro: 'kiro-claude-sonnet-4-5'
+      kiro: 'claude-sonnet-4.5'
     }
     const fallbackModel = fallbackModelByGroup[group] || 'unknown'
 

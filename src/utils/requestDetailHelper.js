@@ -1,5 +1,7 @@
 const SENSITIVE_KEY_PATTERN =
   /(authorization|proxy-authorization|api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|password|cookie|set-cookie|client_secret|private[_-]?key|proxy)/i
+const NON_SENSITIVE_TOKEN_COUNTER_PATTERN =
+  /(^|[._-])(?:max|input|output|total|prompt|completion|cache(?:d|_read|_create|_creation)?|ephemeral(?:_5m|_1h)?)[_-]?tokens?(?:$|[._-])/i
 const DEFAULT_MAX_STRING_CHARS = 80
 const DEFAULT_MAX_ARRAY_ITEMS = 24
 const DEFAULT_MAX_DEPTH = 6
@@ -33,6 +35,18 @@ function maskSensitiveValue(value) {
   }
 
   return `${str.slice(0, 3)}***${str.slice(-3)}`
+}
+
+function isSensitiveKey(key) {
+  if (!key || typeof key !== 'string') {
+    return false
+  }
+
+  if (NON_SENSITIVE_TOKEN_COUNTER_PATTERN.test(key)) {
+    return false
+  }
+
+  return SENSITIVE_KEY_PATTERN.test(key)
 }
 
 function truncateString(value, maxChars = DEFAULT_MAX_STRING_CHARS) {
@@ -396,7 +410,7 @@ function sanitizeValue(value, ctx) {
   }
 
   if (typeof value === 'string') {
-    if (SENSITIVE_KEY_PATTERN.test(keyPath)) {
+    if (isSensitiveKey(keyPath)) {
       return maskSensitiveValue(value)
     }
     return truncateString(value, maxStringChars)
@@ -470,7 +484,7 @@ function sanitizeValue(value, ctx) {
         continue
       }
 
-      if (SENSITIVE_KEY_PATTERN.test(key)) {
+      if (isSensitiveKey(key)) {
         result[key] = maskSensitiveValue(childValue)
         continue
       }

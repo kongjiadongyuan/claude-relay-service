@@ -3,7 +3,7 @@ const crypto = require('crypto')
 const kiroTokenCounter = require('./kiroTokenCounter')
 const kiroWebSearchService = require('./kiroWebSearchService')
 
-const DEFAULT_MODEL_ID = 'kiro-claude-sonnet-4-5'
+const DEFAULT_MODEL_ID = 'claude-sonnet-4.5'
 const DEFAULT_USER_CONTENT = 'Continue'
 const DEFAULT_TOOL_RESULT_CONTENT = 'Tool results provided.'
 const DEFAULT_ASSISTANT_CONTENT = '.'
@@ -67,219 +67,165 @@ const DEFAULT_THINKING = {
 
 const BASE_MODELS = [
   {
-    id: 'kiro-auto',
-    runtimeId: 'auto',
-    aliases: ['amazonq-auto', 'auto'],
-    listAgentic: false,
-    listChat: false,
-    created: 1732752000,
-    type: 'kiro',
-    displayName: 'Kiro Auto',
-    description: 'Automatic model selection by Kiro',
-    contextLength: 200000,
+    id: 'claude-opus-4.7',
+    runtimeId: 'claude-opus-4.7',
+    aliases: [
+      'kiro-claude-opus-4-7',
+      'kiro-claude-opus-4.7',
+      'amazonq-claude-opus-4-7',
+      'amazonq-claude-opus-4.7',
+      'claude-opus-4-7'
+    ],
+    created: 1764547200,
+    createdAt: '2025-12-01T00:00:00Z',
+    displayName: 'Claude Opus 4.7',
+    description: 'Experimental preview of Claude Opus 4.7 model with 1M context window',
+    contextLength: 1000000,
     maxCompletionTokens: 64000,
     thinking: DEFAULT_THINKING
   },
   {
-    id: 'kiro-claude-opus-4-6',
+    id: 'claude-opus-4.6',
     runtimeId: 'claude-opus-4.6',
-    aliases: ['amazonq-claude-opus-4-6', 'claude-opus-4-6', 'claude-opus-4.6'],
-    listAgentic: true,
-    listChat: false,
+    aliases: [
+      'kiro-claude-opus-4-6',
+      'kiro-claude-opus-4.6',
+      'amazonq-claude-opus-4-6',
+      'amazonq-claude-opus-4.6',
+      'claude-opus-4-6'
+    ],
     created: 1736899200,
-    type: 'kiro',
-    displayName: 'Kiro Claude Opus 4.6',
-    description: 'Claude Opus 4.6 via Kiro (2.2x credit)',
+    createdAt: '2025-01-15T00:00:00Z',
+    displayName: 'Claude Opus 4.6',
+    description: 'The Claude Opus 4.6 model',
     contextLength: 200000,
     maxCompletionTokens: 64000,
     thinking: DEFAULT_THINKING
   },
   {
-    id: 'kiro-claude-sonnet-4-6',
+    id: 'claude-sonnet-4.6',
     runtimeId: 'claude-sonnet-4.6',
-    aliases: ['amazonq-claude-sonnet-4-6', 'claude-sonnet-4-6', 'claude-sonnet-4.6'],
-    listAgentic: true,
-    listChat: false,
+    aliases: [
+      'kiro-claude-sonnet-4-6',
+      'kiro-claude-sonnet-4.6',
+      'amazonq-claude-sonnet-4-6',
+      'amazonq-claude-sonnet-4.6',
+      'claude-sonnet-4-6'
+    ],
     created: 1739836800,
-    type: 'kiro',
-    displayName: 'Kiro Claude Sonnet 4.6',
-    description: 'Claude Sonnet 4.6 via Kiro (1.3x credit)',
-    contextLength: 200000,
+    createdAt: '2025-02-18T00:00:00Z',
+    displayName: 'Claude Sonnet 4.6',
+    description: 'The latest Claude Sonnet model with 1M context window',
+    contextLength: 1000000,
     maxCompletionTokens: 64000,
     thinking: DEFAULT_THINKING
   },
   {
-    id: 'kiro-claude-opus-4-5',
+    id: 'claude-opus-4.5',
     runtimeId: 'claude-opus-4.5',
     aliases: [
+      'kiro-claude-opus-4-5',
+      'kiro-claude-opus-4.5',
+      'kiro-claude-opus-4-5-20251101',
       'amazonq-claude-opus-4-5',
+      'amazonq-claude-opus-4.5',
       'claude-opus-4-5',
-      'claude-opus-4-5-20251101',
-      'claude-opus-4.5'
+      'claude-opus-4-5-20251101'
     ],
-    listAgentic: true,
-    listChat: false,
     created: 1732752000,
-    type: 'kiro',
-    displayName: 'Kiro Claude Opus 4.5',
-    description: 'Claude Opus 4.5 via Kiro (2.2x credit)',
+    createdAt: '2024-12-01T00:00:00Z',
+    displayName: 'Claude Opus 4.5',
+    description: 'The Claude Opus 4.5 model',
     contextLength: 200000,
     maxCompletionTokens: 64000,
     thinking: DEFAULT_THINKING
   },
   {
-    id: 'kiro-claude-sonnet-4-5',
+    id: 'claude-sonnet-4.5',
     runtimeId: 'claude-sonnet-4.5',
     aliases: [
+      'kiro-claude-sonnet-4-5',
+      'kiro-claude-sonnet-4.5',
+      'kiro-claude-sonnet-4-5-20250929',
       'amazonq-claude-sonnet-4-5',
+      'amazonq-claude-sonnet-4.5',
       'amazonq-claude-sonnet-4-5-20250929',
       'claude-sonnet-4-5',
-      'claude-sonnet-4-5-20250929',
-      'claude-sonnet-4.5'
+      'claude-sonnet-4-5-20250929'
     ],
-    listAgentic: true,
-    listChat: false,
     created: 1732752000,
-    type: 'kiro',
-    displayName: 'Kiro Claude Sonnet 4.5',
-    description: 'Claude Sonnet 4.5 via Kiro (1.3x credit)',
+    createdAt: '2024-12-01T00:00:00Z',
+    displayName: 'Claude Sonnet 4.5',
+    description: 'The Claude Sonnet 4.5 model',
     contextLength: 200000,
     maxCompletionTokens: 64000,
     thinking: DEFAULT_THINKING
   },
   {
-    id: 'kiro-claude-sonnet-4',
+    id: 'claude-sonnet-4',
     runtimeId: 'claude-sonnet-4',
     aliases: [
+      'kiro-claude-sonnet-4',
+      'kiro-claude-sonnet-4-20250514',
       'amazonq-claude-sonnet-4',
       'amazonq-claude-sonnet-4-20250514',
-      'claude-sonnet-4',
       'claude-sonnet-4-20250514'
     ],
-    listAgentic: true,
-    listChat: false,
     created: 1732752000,
-    type: 'kiro',
-    displayName: 'Kiro Claude Sonnet 4',
-    description: 'Claude Sonnet 4 via Kiro (1.3x credit)',
+    createdAt: '2024-12-01T00:00:00Z',
+    displayName: 'Claude Sonnet 4',
+    description: 'Hybrid reasoning and coding for regular use',
     contextLength: 200000,
     maxCompletionTokens: 64000,
     thinking: DEFAULT_THINKING
   },
   {
-    id: 'kiro-claude-haiku-4-5',
+    id: 'claude-haiku-4.5',
     runtimeId: 'claude-haiku-4.5',
     aliases: [
+      'kiro-claude-haiku-4-5',
+      'kiro-claude-haiku-4.5',
+      'kiro-claude-haiku-4-5-20251001',
       'amazonq-claude-haiku-4-5',
+      'amazonq-claude-haiku-4.5',
       'claude-haiku-4-5',
-      'claude-haiku-4-5-20251001',
-      'claude-haiku-4.5'
+      'claude-haiku-4-5-20251001'
     ],
-    listAgentic: true,
-    listChat: false,
     created: 1732752000,
-    type: 'kiro',
-    displayName: 'Kiro Claude Haiku 4.5',
-    description: 'Claude Haiku 4.5 via Kiro (0.4x credit)',
+    createdAt: '2024-12-01T00:00:00Z',
+    displayName: 'Claude Haiku 4.5',
+    description: 'The latest Claude Haiku model',
     contextLength: 200000,
     maxCompletionTokens: 64000,
     thinking: DEFAULT_THINKING
-  },
-  {
-    id: 'kiro-deepseek-3-2',
-    runtimeId: 'deepseek-3.2',
-    aliases: ['deepseek-3-2', 'deepseek-3.2', 'deepseek-v3-2', 'deepseek-v3.2'],
-    listAgentic: true,
-    listChat: false,
-    created: 1732752000,
-    type: 'kiro',
-    displayName: 'Kiro DeepSeek 3.2',
-    description: 'DeepSeek 3.2 via Kiro',
-    contextLength: 128000,
-    maxCompletionTokens: 32768,
-    thinking: DEFAULT_THINKING
-  },
-  {
-    id: 'kiro-minimax-m2-1',
-    runtimeId: 'minimax-m2.1',
-    aliases: ['minimax-m2-1', 'minimax-m2.1'],
-    listAgentic: true,
-    listChat: false,
-    created: 1732752000,
-    type: 'kiro',
-    displayName: 'Kiro MiniMax M2.1',
-    description: 'MiniMax M2.1 via Kiro',
-    contextLength: 200000,
-    maxCompletionTokens: 64000,
-    thinking: DEFAULT_THINKING
-  },
-  {
-    id: 'kiro-qwen3-coder-next',
-    runtimeId: 'qwen3-coder-next',
-    aliases: ['qwen3-coder-next'],
-    listAgentic: true,
-    listChat: false,
-    created: 1732752000,
-    type: 'kiro',
-    displayName: 'Kiro Qwen3 Coder Next',
-    description: 'Qwen3 Coder Next via Kiro',
-    contextLength: 128000,
-    maxCompletionTokens: 32768,
-    thinking: DEFAULT_THINKING
-  },
-  {
-    id: 'kiro-gpt-4o',
-    runtimeId: 'gpt-4o',
-    aliases: ['gpt-4o'],
-    listAgentic: false,
-    listChat: false,
-    created: 1732752000,
-    type: 'kiro',
-    displayName: 'Kiro GPT-4o',
-    description: 'OpenAI GPT-4o via Kiro',
-    contextLength: 128000,
-    maxCompletionTokens: 16384
-  },
-  {
-    id: 'kiro-gpt-4',
-    runtimeId: 'gpt-4',
-    aliases: ['gpt-4'],
-    listAgentic: false,
-    listChat: false,
-    created: 1732752000,
-    type: 'kiro',
-    displayName: 'Kiro GPT-4',
-    description: 'OpenAI GPT-4 via Kiro',
-    contextLength: 128000,
-    maxCompletionTokens: 8192
-  },
-  {
-    id: 'kiro-gpt-4-turbo',
-    runtimeId: 'gpt-4-turbo',
-    aliases: ['gpt-4-turbo'],
-    listAgentic: false,
-    listChat: false,
-    created: 1732752000,
-    type: 'kiro',
-    displayName: 'Kiro GPT-4 Turbo',
-    description: 'OpenAI GPT-4 Turbo via Kiro',
-    contextLength: 128000,
-    maxCompletionTokens: 16384
-  },
-  {
-    id: 'kiro-gpt-3-5-turbo',
-    runtimeId: 'gpt-3.5-turbo',
-    aliases: ['gpt-3-5-turbo', 'gpt-3.5-turbo'],
-    listAgentic: false,
-    listChat: false,
-    created: 1732752000,
-    type: 'kiro',
-    displayName: 'Kiro GPT-3.5 Turbo',
-    description: 'OpenAI GPT-3.5 Turbo via Kiro',
-    contextLength: 16384,
-    maxCompletionTokens: 4096
   }
 ]
+
+// Only entries in this table are rewritten. Any unmapped model ID is passed
+// through to Kiro unchanged after stripping CRS-side provider prefixes and
+// CRS-only -agentic/-chat suffixes.
+const LEGACY_RUNTIME_MODEL_MAPPINGS = {
+  'kiro-auto': 'auto',
+  'amazonq-auto': 'auto',
+  'claude-sonnet-3-7': 'claude-3-7-sonnet-20250219',
+  'claude-sonnet-3.7': 'claude-3-7-sonnet-20250219',
+  'kiro-claude-sonnet-3-7': 'claude-3-7-sonnet-20250219',
+  'kiro-claude-sonnet-3.7': 'claude-3-7-sonnet-20250219',
+  'amazonq-claude-sonnet-3-7': 'claude-3-7-sonnet-20250219',
+  'amazonq-claude-sonnet-3.7': 'claude-3-7-sonnet-20250219',
+  'kiro-deepseek-3-2': 'deepseek-3.2',
+  'deepseek-3-2': 'deepseek-3.2',
+  'deepseek-v3-2': 'deepseek-3.2',
+  'deepseek-v3.2': 'deepseek-3.2',
+  'kiro-minimax-m2-1': 'minimax-m2.1',
+  'minimax-m2-1': 'minimax-m2.1',
+  'kiro-qwen3-coder-next': 'qwen3-coder-next',
+  'kiro-gpt-4o': 'gpt-4o',
+  'kiro-gpt-4': 'gpt-4',
+  'kiro-gpt-4-turbo': 'gpt-4-turbo',
+  'kiro-gpt-3-5-turbo': 'gpt-3.5-turbo',
+  'gpt-3-5-turbo': 'gpt-3.5-turbo'
+}
 
 const MODEL_LOOKUP = new Map()
 for (const definition of BASE_MODELS) {
@@ -310,19 +256,7 @@ function normalizeAuthType(value) {
 }
 
 function listSupportedModelIds() {
-  const ids = []
-
-  for (const definition of BASE_MODELS) {
-    ids.push(definition.id)
-    if (definition.listAgentic) {
-      ids.push(`${definition.id}-agentic`)
-    }
-    if (definition.listChat) {
-      ids.push(`${definition.id}-chat`)
-    }
-  }
-
-  return ids
+  return BASE_MODELS.map((definition) => definition.id)
 }
 
 function cloneThinkingSupport(thinking) {
@@ -338,8 +272,9 @@ function buildPublicModelObject(definition, { agentic = false } = {}) {
     id: agentic ? `${definition.id}-agentic` : definition.id,
     object: 'model',
     created: definition.created,
+    created_at: definition.createdAt,
     owned_by: 'aws',
-    type: definition.type,
+    type: definition.type || 'kiro',
     display_name: agentic ? `${definition.displayName} (Agentic)` : definition.displayName,
     description: agentic ? buildAgenticDescription(definition) : definition.description,
     context_length: definition.contextLength,
@@ -355,22 +290,7 @@ function buildPublicModelObject(definition, { agentic = false } = {}) {
 }
 
 function buildModelObjects() {
-  const models = []
-
-  for (const definition of BASE_MODELS) {
-    models.push(buildPublicModelObject(definition))
-    if (definition.listAgentic) {
-      models.push(buildPublicModelObject(definition, { agentic: true }))
-    }
-    if (definition.listChat) {
-      models.push({
-        ...buildPublicModelObject(definition),
-        id: `${definition.id}-chat`
-      })
-    }
-  }
-
-  return models
+  return BASE_MODELS.map((definition) => buildPublicModelObject(definition))
 }
 
 function resolveModelDescriptor(modelId) {
@@ -390,59 +310,16 @@ function resolveModelDescriptor(modelId) {
     }
   }
 
-  const withoutPrefix = baseId.replace(/^(kiro|amazonq)-/, '')
-  const transformed = withoutPrefix.replace(
-    /^claude-(opus|sonnet|haiku)-(?:(\d)-(\d))(?:-\d{8})?$/,
-    'claude-$1-$2.$3'
-  )
-  const transformedMatch = MODEL_LOOKUP.get(transformed)
-
-  let smartRuntimeId = transformed
-  const lowered = withoutPrefix.toLowerCase()
-  if (lowered === 'auto') {
-    smartRuntimeId = 'auto'
-  } else if (lowered.includes('haiku')) {
-    smartRuntimeId = 'claude-haiku-4.5'
-  } else if (lowered.includes('sonnet')) {
-    if (lowered.includes('3-7') || lowered.includes('3.7')) {
-      smartRuntimeId = 'claude-3-7-sonnet-20250219'
-    } else if (lowered.includes('4-6') || lowered.includes('4.6')) {
-      smartRuntimeId = 'claude-sonnet-4.6'
-    } else if (lowered.includes('4-5') || lowered.includes('4.5')) {
-      smartRuntimeId = 'claude-sonnet-4.5'
-    } else {
-      smartRuntimeId = 'claude-sonnet-4'
-    }
-  } else if (lowered.includes('opus')) {
-    if (lowered.includes('4-6') || lowered.includes('4.6')) {
-      smartRuntimeId = 'claude-opus-4.6'
-    } else {
-      smartRuntimeId = 'claude-opus-4.5'
-    }
-  } else if (lowered.includes('deepseek')) {
-    smartRuntimeId = 'deepseek-3.2'
-  } else if (lowered.includes('minimax') || lowered.includes('m2-1') || lowered.includes('m2.1')) {
-    smartRuntimeId = 'minimax-m2.1'
-  } else if (lowered.includes('qwen')) {
-    smartRuntimeId = 'qwen3-coder-next'
-  } else if (lowered.startsWith('gpt-4o')) {
-    smartRuntimeId = 'gpt-4o'
-  } else if (lowered.startsWith('gpt-4-turbo')) {
-    smartRuntimeId = 'gpt-4-turbo'
-  } else if (lowered.startsWith('gpt-4')) {
-    smartRuntimeId = 'gpt-4'
-  } else if (lowered.includes('gpt-3-5') || lowered.includes('gpt-3.5')) {
-    smartRuntimeId = 'gpt-3.5-turbo'
-  } else {
-    smartRuntimeId = 'claude-sonnet-4.5'
-  }
-
-  const fallback = transformedMatch || MODEL_LOOKUP.get(smartRuntimeId)
+  const prefixedMatch = baseId.match(/^(?:kiro|amazonq)-(.+)$/)
+  const unprefixedId = prefixedMatch ? prefixedMatch[1] : baseId
+  const mappedRuntimeId =
+    LEGACY_RUNTIME_MODEL_MAPPINGS[baseId] || LEGACY_RUNTIME_MODEL_MAPPINGS[unprefixedId]
+  const runtimeId = mappedRuntimeId || unprefixedId
 
   return {
     requestedModelId: normalized,
-    exposedModelId: fallback?.id || baseId,
-    runtimeId: fallback?.runtimeId || smartRuntimeId,
+    exposedModelId: runtimeId,
+    runtimeId,
     isAgentic,
     isChatOnly
   }

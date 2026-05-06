@@ -7,52 +7,33 @@ describe('kiroPayloadBuilder', () => {
     kiroWebSearchService.resetCachedStateForTests()
   })
 
-  test('exposes the broader Kiro model catalog without advertising compatibility-only aliases', () => {
+  test('exposes the Claude Code compatible Kiro model catalog only', () => {
     const supportedModelIds = kiroPayloadBuilder.listSupportedModelIds()
 
-    expect(supportedModelIds).toEqual(
-      expect.arrayContaining([
-        'kiro-auto',
-        'kiro-claude-sonnet-4-6',
-        'kiro-claude-opus-4-6',
-        'kiro-claude-opus-4-5',
-        'kiro-claude-haiku-4-5',
-        'kiro-deepseek-3-2',
-        'kiro-minimax-m2-1',
-        'kiro-qwen3-coder-next',
-        'kiro-gpt-4o',
-        'kiro-gpt-4',
-        'kiro-gpt-4-turbo',
-        'kiro-gpt-3-5-turbo',
-        'kiro-claude-sonnet-4-5-agentic',
-        'kiro-deepseek-3-2-agentic',
-        'kiro-minimax-m2-1-agentic',
-        'kiro-qwen3-coder-next-agentic'
-      ])
-    )
-    expect(supportedModelIds.every((modelId) => modelId.startsWith('kiro-'))).toBe(true)
-    expect(supportedModelIds).not.toEqual(
-      expect.arrayContaining([
-        'kiro-claude-sonnet-4-5-chat',
-        'amazonq-auto',
-        'amazonq-claude-opus-4-6',
-        'amazonq-claude-sonnet-4-5'
-      ])
-    )
+    expect(supportedModelIds).toEqual([
+      'claude-opus-4.7',
+      'claude-opus-4.6',
+      'claude-sonnet-4.6',
+      'claude-opus-4.5',
+      'claude-sonnet-4.5',
+      'claude-sonnet-4',
+      'claude-haiku-4.5'
+    ])
   })
 
-  test('surfaces reference-style Kiro model metadata in the public model list', () => {
+  test('surfaces Claude Code style Kiro model metadata in the public model list', () => {
     expect(
-      kiroPayloadBuilder.buildModelObjects().find((model) => model.id === 'kiro-claude-sonnet-4-6')
+      kiroPayloadBuilder.buildModelObjects().find((model) => model.id === 'claude-sonnet-4.6')
     ).toEqual(
       expect.objectContaining({
-        id: 'kiro-claude-sonnet-4-6',
+        id: 'claude-sonnet-4.6',
         object: 'model',
         created: 1739836800,
+        created_at: '2025-02-18T00:00:00Z',
         owned_by: 'aws',
         type: 'kiro',
-        display_name: 'Kiro Claude Sonnet 4.6',
-        context_length: 200000,
+        display_name: 'Claude Sonnet 4.6',
+        context_length: 1000000,
         max_completion_tokens: 64000,
         thinking: expect.objectContaining({
           min: 1024,
@@ -66,7 +47,7 @@ describe('kiroPayloadBuilder', () => {
 
   test('keeps chat-only aliases as accepted compatibility inputs', () => {
     expect(kiroPayloadBuilder.resolveModelDescriptor('kiro-claude-sonnet-4-5-chat')).toMatchObject({
-      exposedModelId: 'kiro-claude-sonnet-4-5',
+      exposedModelId: 'claude-sonnet-4.5',
       runtimeId: 'claude-sonnet-4.5',
       isChatOnly: true
     })
@@ -74,27 +55,39 @@ describe('kiroPayloadBuilder', () => {
 
   test('accepts reference-compatible AmazonQ and versioned Claude aliases', () => {
     expect(kiroPayloadBuilder.resolveModelDescriptor('amazonq-claude-opus-4.6')).toMatchObject({
-      exposedModelId: 'kiro-claude-opus-4-6',
+      exposedModelId: 'claude-opus-4.6',
       runtimeId: 'claude-opus-4.6'
     })
     expect(kiroPayloadBuilder.resolveModelDescriptor('amazonq-claude-sonnet-4.6')).toMatchObject({
-      exposedModelId: 'kiro-claude-sonnet-4-6',
+      exposedModelId: 'claude-sonnet-4.6',
       runtimeId: 'claude-sonnet-4.6'
     })
     expect(kiroPayloadBuilder.resolveModelDescriptor('claude-opus-4-6')).toMatchObject({
-      exposedModelId: 'kiro-claude-opus-4-6',
+      exposedModelId: 'claude-opus-4.6',
       runtimeId: 'claude-opus-4.6'
     })
     expect(kiroPayloadBuilder.resolveModelDescriptor('claude-sonnet-4-6')).toMatchObject({
-      exposedModelId: 'kiro-claude-sonnet-4-6',
+      exposedModelId: 'claude-sonnet-4.6',
       runtimeId: 'claude-sonnet-4.6'
     })
+    expect(kiroPayloadBuilder.resolveModelDescriptor('kiro-claude-opus-4-7')).toMatchObject({
+      exposedModelId: 'claude-opus-4.7',
+      runtimeId: 'claude-opus-4.7'
+    })
+    expect(kiroPayloadBuilder.resolveModelDescriptor('amazonq-claude-opus-4.7')).toMatchObject({
+      exposedModelId: 'claude-opus-4.7',
+      runtimeId: 'claude-opus-4.7'
+    })
+    expect(kiroPayloadBuilder.resolveModelDescriptor('claude-opus-4-7')).toMatchObject({
+      exposedModelId: 'claude-opus-4.7',
+      runtimeId: 'claude-opus-4.7'
+    })
     expect(kiroPayloadBuilder.resolveModelDescriptor('amazonq-claude-sonnet-4.5')).toMatchObject({
-      exposedModelId: 'kiro-claude-sonnet-4-5',
+      exposedModelId: 'claude-sonnet-4.5',
       runtimeId: 'claude-sonnet-4.5'
     })
     expect(kiroPayloadBuilder.resolveModelDescriptor('claude-sonnet-4-5-20250929')).toMatchObject({
-      exposedModelId: 'kiro-claude-sonnet-4-5',
+      exposedModelId: 'claude-sonnet-4.5',
       runtimeId: 'claude-sonnet-4.5'
     })
     expect(kiroPayloadBuilder.resolveModelDescriptor('claude-sonnet-3-7')).toMatchObject({
@@ -103,38 +96,48 @@ describe('kiroPayloadBuilder', () => {
     expect(
       kiroPayloadBuilder.resolveModelDescriptor('kiro-claude-opus-4-5-20251101')
     ).toMatchObject({
-      exposedModelId: 'kiro-claude-opus-4-5',
+      exposedModelId: 'claude-opus-4.5',
       runtimeId: 'claude-opus-4.5'
     })
     expect(
       kiroPayloadBuilder.resolveModelDescriptor('kiro-claude-haiku-4-5-20251001')
     ).toMatchObject({
-      exposedModelId: 'kiro-claude-haiku-4-5',
+      exposedModelId: 'claude-haiku-4.5',
       runtimeId: 'claude-haiku-4.5'
     })
   })
 
-  test('maps third-party and OpenAI-flavored Kiro aliases to their native runtime ids', () => {
+  test('maps configured historical aliases and passes unknown Kiro model ids through', () => {
     expect(kiroPayloadBuilder.resolveModelDescriptor('kiro-deepseek-3-2')).toMatchObject({
-      exposedModelId: 'kiro-deepseek-3-2',
+      exposedModelId: 'deepseek-3.2',
       runtimeId: 'deepseek-3.2'
     })
     expect(kiroPayloadBuilder.resolveModelDescriptor('kiro-minimax-m2-1')).toMatchObject({
-      exposedModelId: 'kiro-minimax-m2-1',
+      exposedModelId: 'minimax-m2.1',
       runtimeId: 'minimax-m2.1'
     })
     expect(kiroPayloadBuilder.resolveModelDescriptor('kiro-qwen3-coder-next')).toMatchObject({
-      exposedModelId: 'kiro-qwen3-coder-next',
+      exposedModelId: 'qwen3-coder-next',
       runtimeId: 'qwen3-coder-next'
     })
     expect(kiroPayloadBuilder.resolveModelDescriptor('kiro-gpt-4o')).toMatchObject({
-      exposedModelId: 'kiro-gpt-4o',
+      exposedModelId: 'gpt-4o',
       runtimeId: 'gpt-4o'
     })
     expect(kiroPayloadBuilder.resolveModelDescriptor('kiro-gpt-3-5-turbo')).toMatchObject({
-      exposedModelId: 'kiro-gpt-3-5-turbo',
+      exposedModelId: 'gpt-3.5-turbo',
       runtimeId: 'gpt-3.5-turbo'
     })
+    expect(kiroPayloadBuilder.resolveModelDescriptor('claude-opus-4.8-preview')).toMatchObject({
+      exposedModelId: 'claude-opus-4.8-preview',
+      runtimeId: 'claude-opus-4.8-preview'
+    })
+    expect(kiroPayloadBuilder.resolveModelDescriptor('kiro-claude-opus-4.8-preview')).toMatchObject(
+      {
+        exposedModelId: 'claude-opus-4.8-preview',
+        runtimeId: 'claude-opus-4.8-preview'
+      }
+    )
   })
 
   test('builds Kiro payload from Claude-style request', () => {
@@ -150,6 +153,17 @@ describe('kiroPayloadBuilder', () => {
     expect(payload.inferenceConfig.maxTokens).toBeDefined()
     expect(payload.conversationState.currentMessage.userInputMessage.modelId).toBe(
       'claude-sonnet-4.5'
+    )
+  })
+
+  test('passes unmapped model ids through to the Kiro runtime payload', () => {
+    const payload = kiroPayloadBuilder.buildPayload({
+      model: 'claude-opus-4.8-preview',
+      messages: [{ role: 'user', content: 'hello' }]
+    })
+
+    expect(payload.conversationState.currentMessage.userInputMessage.modelId).toBe(
+      'claude-opus-4.8-preview'
     )
   })
 

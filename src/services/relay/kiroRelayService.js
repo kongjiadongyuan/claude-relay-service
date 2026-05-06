@@ -20,9 +20,10 @@ const kiroEventStreamParser = require('./kiroEventStreamParser')
 const kiroConversationStateService = require('./kiroConversationStateService')
 const kiroRuntimeAdmissionService = require('./kiroRuntimeAdmissionService')
 const kiroPayloadBuilder = require('./kiroPayloadBuilder')
+const kiroTokenCounter = require('./kiroTokenCounter')
 const kiroWebSearchService = require('./kiroWebSearchService')
 
-const DEFAULT_MODEL = 'kiro-claude-sonnet-4-5'
+const DEFAULT_MODEL = 'claude-sonnet-4.5'
 const KIRO_GENERATE_PATH = '/generateAssistantResponse'
 const KIRO_SOCKET_MAX_RETRIES = 3
 const KIRO_AUTH_RECOVERY_MAX_RETRIES = 2
@@ -817,6 +818,98 @@ function buildUsagePayload(summary) {
   }
 }
 
+function toNonNegativeInteger(value) {
+  const numericValue = Number(value)
+  if (!Number.isFinite(numericValue) || numericValue <= 0) {
+    return 0
+  }
+  return Math.floor(numericValue)
+}
+
+function collectSummaryOutputText(blocks = []) {
+  if (!Array.isArray(blocks)) {
+    return ''
+  }
+
+  return blocks
+    .map((block) => {
+      if (!block || typeof block !== 'object') {
+        return ''
+      }
+      if (typeof block.text === 'string') {
+        return block.text
+      }
+      if (typeof block.thinking === 'string') {
+        return block.thinking
+      }
+      return ''
+    })
+    .filter(Boolean)
+    .join('\n')
+}
+
+function countRequestTokensForAttribution(requestBody) {
+  if (!requestBody) {
+    return 0
+  }
+
+  try {
+    return toNonNegativeInteger(kiroPayloadBuilder.countTokens(requestBody))
+  } catch (error) {
+    logger.debug(`Kiro request token attribution fallback failed: ${error.message}`)
+    return 0
+  }
+}
+
+function countOutputTokensForAttribution(summary = {}, requestBody = null) {
+  const outputText = collectSummaryOutputText(summary.blocks)
+  if (!outputText) {
+    return 0
+  }
+
+  try {
+    return toNonNegativeInteger(
+      kiroTokenCounter.countTextTokensDetailed(outputText, requestBody?.model).count
+    )
+  } catch (error) {
+    logger.debug(`Kiro output token attribution fallback failed: ${error.message}`)
+    return 0
+  }
+}
+
+function normalizeSummaryForAttribution(summary = {}, requestBody = null) {
+  const rawUsage = summary?.usage && typeof summary.usage === 'object' ? summary.usage : {}
+  const usage = {
+    input_tokens: toNonNegativeInteger(rawUsage.input_tokens),
+    output_tokens: toNonNegativeInteger(rawUsage.output_tokens),
+    cache_creation_input_tokens: toNonNegativeInteger(rawUsage.cache_creation_input_tokens),
+    cache_read_input_tokens: toNonNegativeInteger(rawUsage.cache_read_input_tokens)
+  }
+  let usedLocalFallback = false
+
+  if (usage.input_tokens + usage.cache_creation_input_tokens + usage.cache_read_input_tokens <= 0) {
+    const fallbackInputTokens = countRequestTokensForAttribution(requestBody)
+    if (fallbackInputTokens > 0) {
+      usage.input_tokens = fallbackInputTokens
+      usedLocalFallback = true
+    }
+  }
+
+  if (usage.output_tokens <= 0) {
+    const fallbackOutputTokens = countOutputTokensForAttribution(summary, requestBody)
+    if (fallbackOutputTokens > 0) {
+      usage.output_tokens = fallbackOutputTokens
+      usedLocalFallback = true
+    }
+  }
+
+  return {
+    ...summary,
+    usage,
+    usageSource: summary?.usageSource || (usedLocalFallback ? 'local_estimate' : null)
+  }
+}
+
 function buildStreamingMessageDelta(summary = {}) {
   return {
     event: 'message_delta',
@@ -834,13 +927,17 @@ function buildStreamingMessageDelta(summary = {}) {
   }
 }
 
-function normalizeSummaryForTokenOnlyBilling(summary = {}) {
-  const usage = summary?.usage && typeof summary.usage === 'object' ? summary.usage : {}
+function normalizeSummaryForTokenOnlyBilling(summary = {}, requestBody = null) {
+  const summaryForAttribution = normalizeSummaryForAttribution(summary, requestBody)
+  const usage =
+    summaryForAttribution?.usage && typeof summaryForAttribution.usage === 'object'
+      ? summaryForAttribution.usage
+      : {}
   const cacheCreationInputTokens = Number(usage.cache_creation_input_tokens || 0)
   const cacheReadInputTokens = Number(usage.cache_read_input_tokens || 0)
 
   return {
-    ...summary,
+    ...summaryForAttribution,
     usage: {
       ...usage,
       input_tokens:
@@ -962,7 +1059,8 @@ async function captureSuccessfulRequestDetail(
   accountId,
   summary,
   providerAudit,
-  statusCode = 200
+  statusCode = 200,
+  requestBody = null
 ) {
   if (req?.apiKey?.id) {
     return
@@ -976,7 +1074,14 @@ async function captureSuccessfulRequestDetail(
       statusCode
     })
   )
-  const usage = summary?.usage && typeof summary.usage === 'object' ? summary.usage : {}
+  const summaryForAttribution = normalizeSummaryForAttribution(
+    summary,
+    requestBody || req?.body || null
+  )
+  const usage =
+    summaryForAttribution?.usage && typeof summaryForAttribution.usage === 'object'
+      ? summaryForAttribution.usage
+      : {}
   const inputTokens = Number(usage.input_tokens || 0)
   const outputTokens = Number(usage.output_tokens || 0)
   const cacheReadTokens = Number(usage.cache_read_input_tokens || 0)
@@ -1011,26 +1116,21 @@ async function captureSuccessfulRequestDetail(
   }
 }
 
-async function recordUsage(req, accountId, summary, providerAudit) {
+async function recordUsage(req, accountId, summary, providerAudit, requestBody = null) {
   if (!req?.apiKey?.id) {
     return
   }
 
-  const totalTokens =
-    summary.usage.input_tokens +
-    summary.usage.output_tokens +
-    summary.usage.cache_creation_input_tokens +
-    summary.usage.cache_read_input_tokens
-
-  if (totalTokens <= 0) {
-    return
-  }
+  const summaryForAttribution = normalizeSummaryForAttribution(
+    summary,
+    requestBody || req?.body || null
+  )
 
   const modelInfo = annotateModelAudit(providerAudit, req?.body)
 
   await apiKeyService.recordUsageWithDetails(
     req.apiKey.id,
-    buildUsagePayload(summary),
+    buildUsagePayload(summaryForAttribution),
     modelInfo.effectiveModel,
     accountId,
     'kiro',
@@ -1854,14 +1954,21 @@ async function handleNonStreamingWebSearch(
     round.execution.response.status
   )
 
-  await recordUsage(req, round.execution.account.id, summary, finalizedProviderAudit)
+  await recordUsage(
+    req,
+    round.execution.account.id,
+    summary,
+    finalizedProviderAudit,
+    round.modifiedBody
+  )
   await markAccountUsed(round.execution.account.id, now)
   await captureSuccessfulRequestDetail(
     req,
     round.execution.account.id,
     summary,
     finalizedProviderAudit,
-    round.execution.response.status
+    round.execution.response.status,
+    round.modifiedBody
   )
   await recordConversationState(
     req,
@@ -1984,14 +2091,21 @@ async function handleStreamingWebSearch(req, res, account, providerAudit, query,
     })
     res.end()
 
-    await recordUsage(req, finalRound.execution.account.id, finalSummary, finalizedProviderAudit)
+    await recordUsage(
+      req,
+      finalRound.execution.account.id,
+      finalSummary,
+      finalizedProviderAudit,
+      finalRound.modifiedBody
+    )
     await markAccountUsed(finalRound.execution.account.id, now)
     await captureSuccessfulRequestDetail(
       req,
       finalRound.execution.account.id,
       finalSummary,
       finalizedProviderAudit,
-      finalRound.execution.response.status
+      finalRound.execution.response.status,
+      finalRound.modifiedBody
     )
     await recordConversationState(
       req,
@@ -2077,21 +2191,22 @@ async function handleWebSearch(req, res, webSearch, account, providerAudit, now,
 
 async function handleNonStreamingSuccess(req, res, execution, providerAudit, now, requestBody) {
   const { summary: rawSummary } = await summarizeExecution(execution, requestBody)
-  const summary = normalizeSummaryForTokenOnlyBilling(rawSummary)
+  const summary = normalizeSummaryForTokenOnlyBilling(rawSummary, requestBody)
   const finalizedProviderAudit = finalizeProviderAudit(
     providerAudit,
     summary,
     execution.response.status
   )
 
-  await recordUsage(req, execution.account.id, summary, finalizedProviderAudit)
+  await recordUsage(req, execution.account.id, summary, finalizedProviderAudit, requestBody)
   await markAccountUsed(execution.account.id, now)
   await captureSuccessfulRequestDetail(
     req,
     execution.account.id,
     summary,
     finalizedProviderAudit,
-    execution.response.status
+    execution.response.status,
+    requestBody
   )
   await recordConversationState(
     req,
@@ -2139,7 +2254,7 @@ async function handleStreamingSuccess(req, res, execution, providerAudit, now, r
 
     const blockCountBeforeFinalize = summaryState.blocks.length
     const rawSummary = kiroEventStreamParser.finalizeSummaryState(summaryState)
-    const summary = normalizeSummaryForTokenOnlyBilling(rawSummary)
+    const summary = normalizeSummaryForTokenOnlyBilling(rawSummary, requestBody)
     const trailingBlocks = summary.blocks.slice(blockCountBeforeFinalize)
     if (trailingBlocks.length > 0) {
       streamState = writeStreamingBlocks(res, trailingBlocks, streamState)
@@ -2158,14 +2273,15 @@ async function handleStreamingSuccess(req, res, execution, providerAudit, now, r
     })
     res.end()
 
-    await recordUsage(req, execution.account.id, summary, finalizedProviderAudit)
+    await recordUsage(req, execution.account.id, summary, finalizedProviderAudit, requestBody)
     await markAccountUsed(execution.account.id, now)
     await captureSuccessfulRequestDetail(
       req,
       execution.account.id,
       summary,
       finalizedProviderAudit,
-      execution.response.status
+      execution.response.status,
+      requestBody
     )
     await recordConversationState(
       req,
@@ -2328,15 +2444,22 @@ async function handleMessages(req, res, options = {}) {
 
 async function countTokens(req, res, _options = {}) {
   const preparedRequest = await prepareConversationRequestBody(req?.body || {}, req?.apiKey?.id)
+  const inputTokens = kiroPayloadBuilder.countTokens(preparedRequest.body)
 
   return res.json({
-    count: kiroPayloadBuilder.countTokens(preparedRequest.body)
+    input_tokens: inputTokens,
+    count: inputTokens
   })
 }
 
 async function listModels(_req, res, _options = {}) {
+  const models = kiroPayloadBuilder.buildModelObjects()
+
   return res.json({
-    data: kiroPayloadBuilder.buildModelObjects()
+    data: models,
+    first_id: models[0]?.id || null,
+    has_more: false,
+    last_id: models[models.length - 1]?.id || null
   })
 }
 

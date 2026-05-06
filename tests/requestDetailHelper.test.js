@@ -17,6 +17,9 @@ describe('requestDetailHelper', () => {
   test('sanitizeRequestBodySnapshot redacts secrets and truncates long text', () => {
     const snapshot = sanitizeRequestBodySnapshot({
       apiKey: 'super-secret-api-key',
+      access_token: 'real-access-token',
+      max_tokens: 1024,
+      input_tokens: 200,
       messages: [
         {
           role: 'user',
@@ -26,6 +29,9 @@ describe('requestDetailHelper', () => {
     })
 
     expect(snapshot.apiKey).toContain('***')
+    expect(snapshot.access_token).toContain('***')
+    expect(snapshot.max_tokens).toBe(1024)
+    expect(snapshot.input_tokens).toBe(200)
     expect(snapshot.messages[0].content).toBe(`${'x'.repeat(80)}...[320 chars]`)
   })
 

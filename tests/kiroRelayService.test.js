@@ -419,32 +419,35 @@ describe('kiroRelayService', () => {
     )
   })
 
-  test('lists the expanded Kiro model catalog without chat-only aliases', async () => {
+  test('lists the Claude Code compatible Kiro model catalog only', async () => {
     const res = createJsonRes()
 
     await kiroRelayService.listModels({}, res)
 
     const payload = res.json.mock.calls[0][0]
     expect(payload).toEqual({
-      data: expect.arrayContaining([
-        expect.objectContaining({ id: 'kiro-auto', owned_by: 'aws', type: 'kiro' }),
-        expect.objectContaining({ id: 'kiro-claude-sonnet-4-6', owned_by: 'aws', type: 'kiro' }),
-        expect.objectContaining({ id: 'kiro-claude-opus-4-6', owned_by: 'aws', type: 'kiro' }),
-        expect.objectContaining({ id: 'kiro-deepseek-3-2', owned_by: 'aws', type: 'kiro' }),
-        expect.objectContaining({ id: 'kiro-minimax-m2-1', owned_by: 'aws', type: 'kiro' }),
-        expect.objectContaining({ id: 'kiro-qwen3-coder-next', owned_by: 'aws', type: 'kiro' }),
-        expect.objectContaining({ id: 'kiro-gpt-4o', owned_by: 'aws', type: 'kiro' }),
-        expect.objectContaining({ id: 'kiro-gpt-4-turbo', owned_by: 'aws', type: 'kiro' }),
-        expect.objectContaining({
-          id: 'kiro-claude-sonnet-4-5-agentic',
-          owned_by: 'aws',
-          type: 'kiro'
-        }),
-        expect.objectContaining({ id: 'kiro-deepseek-3-2-agentic', owned_by: 'aws', type: 'kiro' })
-      ])
+      data: [
+        expect.objectContaining({ id: 'claude-opus-4.7', owned_by: 'aws', type: 'kiro' }),
+        expect.objectContaining({ id: 'claude-opus-4.6', owned_by: 'aws', type: 'kiro' }),
+        expect.objectContaining({ id: 'claude-sonnet-4.6', owned_by: 'aws', type: 'kiro' }),
+        expect.objectContaining({ id: 'claude-opus-4.5', owned_by: 'aws', type: 'kiro' }),
+        expect.objectContaining({ id: 'claude-sonnet-4.5', owned_by: 'aws', type: 'kiro' }),
+        expect.objectContaining({ id: 'claude-sonnet-4', owned_by: 'aws', type: 'kiro' }),
+        expect.objectContaining({ id: 'claude-haiku-4.5', owned_by: 'aws', type: 'kiro' })
+      ],
+      first_id: 'claude-opus-4.7',
+      has_more: false,
+      last_id: 'claude-haiku-4.5'
     })
-    expect(payload.data).not.toEqual(
-      expect.arrayContaining([expect.objectContaining({ id: 'kiro-claude-sonnet-4-5-chat' })])
+    expect(payload.data.map((model) => model.id)).not.toEqual(
+      expect.arrayContaining([
+        'kiro-claude-sonnet-4-5',
+        'kiro-claude-sonnet-4-5-chat',
+        'kiro-claude-sonnet-4-5-agentic',
+        'kiro-auto',
+        'kiro-deepseek-3-2',
+        'kiro-gpt-4o'
+      ])
     )
   })
 
@@ -965,6 +968,46 @@ describe('kiroRelayService', () => {
     )
   })
 
+  test('records key usage and request meta using local token attribution when upstream omits token usage', async () => {
+    axios.post.mockResolvedValue({
+      status: 200,
+      data: createBinaryResponse(
+        createAssistantFrame('locally counted answer'),
+        createStopFrame({ stop_reason: 'end_turn' })
+      )
+    })
+
+    const req = createBaseReq()
+    const res = createJsonRes()
+
+    await kiroRelayService.handleMessages(req, res)
+
+    const response = res.json.mock.calls[0][0]
+    expect(response.usage.input_tokens).toBeGreaterThan(0)
+    expect(response.usage.output_tokens).toBeGreaterThan(0)
+    expect(apiKeyService.recordUsageWithDetails).toHaveBeenCalledWith(
+      'key_kiro',
+      expect.objectContaining({
+        input_tokens: response.usage.input_tokens,
+        output_tokens: response.usage.output_tokens,
+        cache_creation_input_tokens: 0,
+        cache_read_input_tokens: 0
+      }),
+      'claude-sonnet-4.5',
+      'kiro-1',
+      'kiro',
+      expect.objectContaining({
+        endpoint: '/kiro/api/v1/messages',
+        method: 'POST',
+        requestBody: req.body,
+        providerAudit: expect.objectContaining({
+          usageSource: 'local_estimate',
+          targetEndpoint: 'https://q.us-east-1.amazonaws.com/generateAssistantResponse'
+        })
+      })
+    )
+  })
+
   test('returns reference-style thinking signatures in non-stream responses', async () => {
     const thinking = 'step through the file changes carefully'
     const signature = crypto.createHash('sha256').update(thinking).digest('base64')
@@ -1162,7 +1205,10 @@ describe('kiroRelayService', () => {
 
     await kiroRelayService.countTokens(req, res)
 
-    expect(res.json).toHaveBeenCalledWith({ count: expect.any(Number) })
+    expect(res.json).toHaveBeenCalledWith({
+      input_tokens: expect.any(Number),
+      count: expect.any(Number)
+    })
   })
 
   test('replays stored conversation history for count_tokens when the client only reuses conversationId', async () => {
@@ -1239,7 +1285,10 @@ describe('kiroRelayService', () => {
       ]
     })
 
-    expect(res.json).toHaveBeenCalledWith({ count: expectedCount })
+    expect(res.json).toHaveBeenCalledWith({
+      input_tokens: expectedCount,
+      count: expectedCount
+    })
   })
 
   test('discovers profileArn before generating a response when the account is missing it', async () => {
@@ -2229,7 +2278,7 @@ describe('kiroRelayService', () => {
       expect.objectContaining({
         model: 'kiro-claude-sonnet-4-5',
         requestedModel: 'kiro-claude-sonnet-4-5',
-        exposedModel: 'kiro-claude-sonnet-4-5',
+        exposedModel: 'claude-sonnet-4.5',
         effectiveModel: 'claude-sonnet-4.5',
         statusCode: 400,
         attemptCount: 1
@@ -2915,7 +2964,7 @@ describe('kiroRelayService', () => {
       'kiro-1',
       'request_succeeded',
       expect.objectContaining({
-        requestedModel: 'kiro-claude-sonnet-4-5',
+        requestedModel: 'claude-sonnet-4.5',
         effectiveModel: 'claude-sonnet-4.5',
         webSearchCount: 1,
         webSearchQueries: ['latest kiro pricing'],
@@ -3166,6 +3215,9 @@ describe('kiroRelayService', () => {
 
     await kiroRelayService.countTokens(req, res)
 
-    expect(res.json).toHaveBeenCalledWith({ count: expect.any(Number) })
+    expect(res.json).toHaveBeenCalledWith({
+      input_tokens: expect.any(Number),
+      count: expect.any(Number)
+    })
   })
 })
